@@ -110,3 +110,4 @@ Zod
 zodToJsonSchema
 plists
 uvan
+plutil
