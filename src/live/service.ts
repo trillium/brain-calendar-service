@@ -11,7 +11,8 @@
 //
 // A step that throws is a typed, logged failure counted in the status file, and the
 // work it held is retried: a sync token only advances after its writes landed, and a
-// brain entry whose write failed is settled again after retryMs.
+// brain entry whose write failed is settled again after retryMs. Until the first
+// reconcile succeeds nothing is pushed, so a failed one is retried after 15 s at most.
 
 import type { ImportReport } from "../import/run.js";
 import type { ImportConfig } from "../import/sources.js";
@@ -48,6 +49,7 @@ interface StepError {
 
 const MAX_ERRORS = 20;
 const STATUS_EVERY_MS = 60_000;
+const FIRST_RECONCILE_RETRY_MS = 15_000;
 const localDate = (d: Date, tz: string) => d.toLocaleDateString("en-CA", { timeZone: tz });
 
 /** Steps on timers, each failure a typed, logged, counted record rather than a throw. */
@@ -71,14 +73,20 @@ const createStepper = (deps: ServiceDeps) => {
     fail,
     isDue: (key: string): boolean => now() >= (due.get(key) ?? 0),
     /** Run one step and schedule its next run. */
-    async step(key: string, everyMs: number, body: () => Promise<string | undefined>) {
+    async step(
+      key: string,
+      everyMs: number,
+      body: () => Promise<string | undefined>,
+    ): Promise<boolean> {
       due.set(key, now() + everyMs);
       try {
         const summary = await body();
         lastRun.set(key, deps.now().toISOString());
         if (summary !== undefined) deps.log(`${key} ${summary}`);
+        return true;
       } catch (error) {
         fail(key, error);
+        return false;
       }
     },
     /** How long until the next step is due, between 100 ms and a minute. */
@@ -98,6 +106,7 @@ export const createLiveService = (deps: ServiceDeps) => {
   let wakeUp: (() => void) | undefined;
   let stopped = false;
   let day = "";
+  let reconciled = false;
   let lastStatus = "";
   let lastStatusAt = Number.NEGATIVE_INFINITY;
 
@@ -146,9 +155,14 @@ export const createLiveService = (deps: ServiceDeps) => {
     const today = localDate(deps.now(), config.timeZone);
     if (today !== day || steps.isDue("reconcile")) {
       day = today;
-      await steps.step("reconcile", intervals.reconcileMs, async () =>
+      const ok = await steps.step("reconcile", intervals.reconcileMs, async () =>
         summarise(await engine.reconcile()),
       );
+      reconciled ||= ok;
+      if (!reconciled) {
+        const backoff = Math.min(FIRST_RECONCILE_RETRY_MS, intervals.retryMs);
+        steps.due.set("reconcile", deps.now().getTime() + backoff);
+      }
     }
     if (steps.isDue("brain")) {
       await steps.step("brain", intervals.brainPollMs, async () => {

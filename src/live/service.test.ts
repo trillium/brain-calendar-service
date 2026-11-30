@@ -22,11 +22,11 @@ const engine: LiveEngine = {
   markDirty: () => undefined,
 };
 
-const setup = () => {
+const setup = (reconcile: LiveEngine["reconcile"] = engine.reconcile) => {
   let ms = Date.parse("2026-11-30T17:00:00Z");
   const statuses: object[] = [];
   const service = createLiveService({
-    engine,
+    engine: { ...engine, reconcile },
     config: {
       timeZone: "America/Los_Angeles",
       daysAhead: 3,
@@ -63,5 +63,34 @@ describe("the live service loop", () => {
     advance(31_000);
     await service.tick();
     expect(statuses).toHaveLength(2);
+  });
+
+  it("retries a failed first reconcile after 15 s, then keeps the normal interval", async () => {
+    let calls = 0;
+    let failing = true;
+    const { service, advance } = setup(async () => {
+      calls += 1;
+      if (failing) throw new Error("gog not ready");
+      return report;
+    });
+    await service.tick();
+    expect(calls).toBe(1);
+    advance(15_000);
+    await service.tick();
+    expect(calls).toBe(2);
+    failing = false;
+    advance(15_000);
+    await service.tick();
+    expect(calls).toBe(3);
+    failing = true;
+    advance(15_000);
+    await service.tick();
+    expect(calls).toBe(3);
+    advance(885_000);
+    await service.tick();
+    expect(calls).toBe(4);
+    advance(15_000);
+    await service.tick();
+    expect(calls).toBe(4);
   });
 });

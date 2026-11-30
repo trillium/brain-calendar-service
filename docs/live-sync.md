@@ -122,6 +122,12 @@ For a `cal.*` entry and its Google event:
 | the Google event was deleted | the brain entry is removed, unless brain changed it after the deletion, in which case it is created again |
 | the brain entry was deleted | nothing is deleted on Google (deletes are off): reported as `orphan` |
 
+Once a deletion has removed the entry, adding the entry back (even with the same content)
+creates a new Google event. That memory does not survive a restart: afterwards the
+deleted event is read again with its last agreed content, so an entry added back with
+exactly that content is taken for the deletion and removed again. Change any field (title,
+time, description or location) when adding it back after a restart.
+
 **For every other calendar, Google wins.** They are imported read only, and `gcal.*`
 keys are overwritten from Google.
 

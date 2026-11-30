@@ -88,6 +88,7 @@ const pull = async (
 const remove = async (t: PushTarget, entry: IndexedEntry) => {
   await t.store.write(entry.dayId, {}, [entry.key]);
   t.index.record(entry.dayId, entry.key, undefined, t.now().toISOString());
+  t.mirror.release(entry.id);
 };
 
 const act = async (

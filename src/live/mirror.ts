@@ -34,6 +34,7 @@ const merged = (incoming: ProviderEvent, known: ProviderEvent | undefined): Prov
 export const createBrainOriginMirror = () => {
   const byEntry = new Map<string, ProviderEvent>();
   const entryOfEvent = new Map<string, string>();
+  const released = new Set<string>();
   let ready = false;
 
   /** Fold in events from a read; return the entry ids whose event changed. */
@@ -43,7 +44,7 @@ export const createBrainOriginMirror = () => {
       const entry = isBrainOrigin(incoming)
         ? (incoming.privateProperties[ENTRY] as string)
         : entryOfEvent.get(incoming.id);
-      if (entry === undefined) continue;
+      if (entry === undefined || (released.has(incoming.id) && !isLive(incoming))) continue;
       const known = byEntry.get(entry);
       const event = merged(incoming, known);
       entryOfEvent.set(event.id, entry);
@@ -68,6 +69,13 @@ export const createBrainOriginMirror = () => {
       for (const id of apply(events)) dirty.add(id);
       ready = true;
       return dirty;
+    },
+    /** The entry's deletion was applied to brain: a later entry with this id is new. */
+    release(entry: string): void {
+      const event = byEntry.get(entry);
+      if (event === undefined || isLive(event)) return;
+      released.add(event.id);
+      byEntry.delete(entry);
     },
     get: (entry: string): ProviderEvent | undefined => byEntry.get(entry),
     entries: (): Set<string> => new Set(byEntry.keys()),

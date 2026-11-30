@@ -266,6 +266,45 @@ describe("brain to Google", () => {
     expect((await pass()).settled).toEqual([]);
   });
 
+  it("creates a new event when a removed entry is added back with the same content", async () => {
+    build();
+    const x = entry("X", "2026-12-01T15:00:00-08:00", "2026-12-01T16:00:00-08:00");
+    brain.set("day-2026-12-01", "cal.x", x);
+    await engine.reconcile();
+    await engine.settleDirty();
+    google.cancel(BRAIN_CAL, google.live(BRAIN_CAL)[0]?.id as string);
+    expect((await pass()).settled.map((s) => s.action)).toEqual(["remove"]);
+    clock.tick(60);
+    await engine.reconcile();
+    await engine.settleDirty();
+    clock.tick(60);
+    brain.set("day-2026-12-01", "cal.x", x);
+    expect((await pass()).settled.map((s) => s.action)).toEqual(["create"]);
+    expect(brain.meta("day-2026-12-01")["cal.x"]).toBe(x);
+    expect(google.live(BRAIN_CAL)).toHaveLength(1);
+    expect((await pass()).settled).toEqual([]);
+  });
+
+  it("removes an unchanged entry after a restart even if its bead was touched later", async () => {
+    build();
+    brain.set(
+      "day-2026-12-01",
+      "cal.x",
+      entry("X", "2026-12-01T15:00:00-08:00", "2026-12-01T16:00:00-08:00"),
+    );
+    await engine.reconcile();
+    await engine.settleDirty();
+    google.cancel(BRAIN_CAL, google.live(BRAIN_CAL)[0]?.id as string);
+    clock.tick(60);
+    brain.set("day-2026-12-01", "note", "unrelated");
+    build();
+    await engine.reconcile();
+    const { settled } = await engine.settleDirty();
+    expect(settled.map((s) => s.action)).toEqual(["remove"]);
+    expect(brain.meta("day-2026-12-01")["cal.x"]).toBeUndefined();
+    expect(google.live(BRAIN_CAL)).toHaveLength(0);
+  });
+
   it("leaves the Google event when the brain entry is deleted (deletes are off)", async () => {
     build();
     brain.set(
