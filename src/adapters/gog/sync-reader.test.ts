@@ -1,9 +1,8 @@
-// The incremental reader and the push-channel client: the argv they build for gog.
+// The incremental reader: the argv it builds for gog.
 
 import { describe, expect, it } from "vitest";
 import { GogError, type GogRunner } from "./runner.js";
 import { createGogSyncReader, SyncTokenExpired } from "./sync-reader.js";
-import { createGogChannelClient } from "./watch.js";
 
 const scripted = (answers: (string | Error)[]) => {
   const calls: string[][] = [];
@@ -85,45 +84,5 @@ describe("the incremental reader", () => {
     await expect(
       createGogSyncReader({ account: "me@example.com", runner }).full("cal", WINDOW),
     ).rejects.toThrow(/no sync token/);
-  });
-});
-
-describe("the push-channel client", () => {
-  it("opens a web_hook channel with its token and keeps the resource id Google returns", async () => {
-    const { runner, calls } = scripted([
-      JSON.stringify({ id: "ch", resourceId: "res", expiration: "1800000000000" }),
-    ]);
-    const opened = await createGogChannelClient({ account: "me@example.com", runner }).watch(
-      "cal",
-      { id: "ch", token: "secret", expiration: 1 },
-      "https://example.test/hook",
-    );
-    expect(opened).toEqual({
-      id: "ch",
-      resourceId: "res",
-      token: "secret",
-      calendarId: "cal",
-      expiration: 1800000000000,
-    });
-    const call = calls[0] ?? [];
-    expect(call).toContain("events.watch");
-    expect(call).toContain("--allow-write");
-    expect(JSON.parse(call[call.indexOf("--body") + 1] ?? "{}")).toMatchObject({
-      type: "web_hook",
-      address: "https://example.test/hook",
-      token: "secret",
-    });
-  });
-
-  it("refuses a plain-http address", async () => {
-    const { runner, calls } = scripted([]);
-    await expect(
-      createGogChannelClient({ account: "me@example.com", runner }).watch(
-        "cal",
-        { id: "ch", token: "t", expiration: 1 },
-        "http://x",
-      ),
-    ).rejects.toThrow(/https/);
-    expect(calls).toEqual([]);
   });
 });

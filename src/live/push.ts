@@ -32,6 +32,8 @@ export interface PushTarget {
   readonly ensureDays: (days: readonly string[]) => Promise<void>;
   readonly index: BrainIndex;
   readonly mirror: BrainOriginMirror;
+  /** The days the last full read of the calendar covered: only these may get a create. */
+  readonly windowDays: ReadonlySet<string>;
   readonly now: () => Date;
 }
 
@@ -120,6 +122,10 @@ export const settle = async (t: PushTarget, id: string): Promise<Settled> => {
       ? { fields: entry.parsed.fields, changedAt: entry.changedAt }
       : undefined;
   const action = decide(brain, googleSide(event));
+  const outside = brain !== undefined && !t.windowDays.has(dayOfFields(brain.fields, t.timeZone));
+  if (action === "create" && outside) {
+    return { id, action: "none", detail: "outside window" };
+  }
   await act(t, action, entry, event);
   return { id, action, ...(event === undefined ? {} : { detail: event.id }) };
 };

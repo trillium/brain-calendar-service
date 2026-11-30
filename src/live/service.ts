@@ -2,9 +2,12 @@
 //
 //   at start, then every reconcileMs, and when the local date changes:  reconcile
 //   every brainPollMs:                                                  look at brain
-//   on a verified push notification, else every googlePollMs:           read that calendar
+//   every googlePollMs, by sync token:                                  read each calendar
 //   after every look:                                                   settle what changed
-//   before a channel expires (push mode only):                          renew it
+//
+// Google push notifications are not used: there is no public address, so each
+// calendar is polled by its sync token. status.json is rewritten when its counters or
+// errors change, and otherwise at most once every STATUS_EVERY_MS.
 //
 // A step that throws is a typed, logged failure counted in the status file, and the
 // work it held is retried: a sync token only advances after its writes landed, and a
@@ -12,7 +15,6 @@
 
 import type { ImportReport } from "../import/run.js";
 import type { ImportConfig } from "../import/sources.js";
-import { type ChannelDeps, nextRenewal, renewChannels } from "./channels.js";
 import type { Counters } from "./counting.js";
 import type { LiveEngine } from "./engine.js";
 import type { LiveState } from "./state.js";
@@ -33,7 +35,6 @@ interface ServiceDeps {
   readonly tokens: Map<string, string>;
   readonly saveState: () => void;
   readonly writeStatus: (status: object) => void;
-  readonly channels?: ChannelDeps;
   readonly log: (line: string) => void;
   readonly now: () => Date;
 }
@@ -46,6 +47,7 @@ interface StepError {
 }
 
 const MAX_ERRORS = 20;
+const STATUS_EVERY_MS = 60_000;
 const localDate = (d: Date, tz: string) => d.toLocaleDateString("en-CA", { timeZone: tz });
 
 /** Steps on timers, each failure a typed, logged, counted record rather than a throw. */
@@ -91,26 +93,26 @@ const summarise = (r: ImportReport): string =>
 export const createLiveService = (deps: ServiceDeps) => {
   const { engine, intervals, config } = deps;
   const steps = createStepper(deps);
-  const pending = new Set<string>();
   const retry = new Set<string>();
   const watched = config.sources.filter((s) => s.mode === "events");
   let wakeUp: (() => void) | undefined;
   let stopped = false;
   let day = "";
+  let lastStatus = "";
+  let lastStatusAt = Number.NEGATIVE_INFINITY;
 
   const pullDue = async (): Promise<void> => {
     for (const source of watched) {
       const key = `pull ${source.alias}`;
-      if (!pending.has(source.alias) && !steps.isDue(key)) continue;
-      const why = pending.delete(source.alias) ? "push" : "poll";
+      if (!steps.isDue(key)) continue;
       await steps.step(key, intervals.googlePollMs, async () => {
         const written = await engine.pullSource(source.alias);
-        return written === 0 && why === "poll" ? undefined : `via=${why} beads_written=${written}`;
+        return written === 0 ? undefined : `beads_written=${written}`;
       });
     }
   };
 
-  const settle = async (): Promise<undefined> => {
+  const settle = async (): Promise<void> => {
     const { settled, failed } = await engine.settleDirty();
     for (const s of settled.filter((x) => x.action !== "none")) {
       deps.log(`entry ${s.id} ${s.action}${s.detail === undefined ? "" : ` ${s.detail}`}`);
@@ -119,18 +121,6 @@ export const createLiveService = (deps: ServiceDeps) => {
       retry.add(id);
       steps.fail(`settle ${id}`, error);
     }
-    return undefined;
-  };
-
-  const renewDue = async (): Promise<void> => {
-    const channels = deps.channels;
-    if (channels === undefined) return;
-    const next = Math.min(nextRenewal(channels.state), steps.due.get("channels") ?? 0);
-    if (deps.now().getTime() < next) return;
-    await steps.step("channels", 60 * 60 * 1000, async () => {
-      await renewChannels(channels, watched);
-      return `open=${channels.state.channels.length}`;
-    });
   };
 
   const persist = (): void => {
@@ -139,12 +129,15 @@ export const createLiveService = (deps: ServiceDeps) => {
       deps.state.syncTokens = next;
       deps.saveState();
     }
+    const changed = JSON.stringify({ counters: deps.counters, recentErrors: steps.errors });
+    const at = deps.now();
+    if (changed === lastStatus && at.getTime() - lastStatusAt < STATUS_EVERY_MS) return;
+    lastStatus = changed;
+    lastStatusAt = at.getTime();
     deps.writeStatus({
-      at: deps.now().toISOString(),
-      mode: deps.channels === undefined ? "poll" : "push",
+      at: at.toISOString(),
       lastRun: Object.fromEntries(steps.lastRun),
       counters: deps.counters,
-      channels: deps.state.channels.map(({ token: _t, ...c }) => c),
       recentErrors: steps.errors,
     });
   };
@@ -169,8 +162,7 @@ export const createLiveService = (deps: ServiceDeps) => {
       engine.markDirty(retry);
       retry.clear();
     }
-    await steps.step("settle", 0, settle);
-    await renewDue();
+    await settle().catch((error: unknown) => steps.fail("settle", error));
     persist();
   };
 
@@ -188,11 +180,8 @@ export const createLiveService = (deps: ServiceDeps) => {
 
   return {
     tick,
-    /** A verified push notification: read that calendar on the next pass. */
-    notify(alias: string): void {
-      pending.add(alias);
-      wakeUp?.();
-    },
+    /** How long the loop sleeps before its next pass. */
+    wait: steps.wait,
     stop(): void {
       stopped = true;
       wakeUp?.();

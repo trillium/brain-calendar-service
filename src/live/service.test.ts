@@ -1,0 +1,67 @@
+// The always-on loop's timing and status file, against a stub engine.
+
+import { describe, expect, it } from "vitest";
+import type { ImportReport } from "../import/run.js";
+import { zeroCounters } from "./counting.js";
+import type { LiveEngine } from "./engine.js";
+import { createLiveService } from "./service.js";
+
+const report: ImportReport = {
+  ok: true,
+  dryRun: false,
+  window: { first: "2026-11-30", last: "2026-12-03", days: 4 },
+  sources: [],
+  days: [],
+};
+
+const engine: LiveEngine = {
+  reconcile: async () => report,
+  pullSource: async () => 0,
+  pollBrain: async () => 0,
+  settleDirty: async () => ({ settled: [], failed: new Map<string, unknown>() }),
+  markDirty: () => undefined,
+};
+
+const setup = () => {
+  let ms = Date.parse("2026-11-30T17:00:00Z");
+  const statuses: object[] = [];
+  const service = createLiveService({
+    engine,
+    config: {
+      timeZone: "America/Los_Angeles",
+      daysAhead: 3,
+      sources: [{ alias: "work", account: "me@example.com", calendarId: "c", mode: "events" }],
+    },
+    intervals: { brainPollMs: 3_000, googlePollMs: 15_000, reconcileMs: 900_000, retryMs: 60_000 },
+    counters: zeroCounters(),
+    state: { version: 1, syncTokens: {} },
+    tokens: new Map(),
+    saveState: () => undefined,
+    writeStatus: (status) => statuses.push(status),
+    log: () => undefined,
+    now: () => new Date(ms),
+  });
+  return { service, statuses, advance: (by: number) => (ms += by) };
+};
+
+describe("the live service loop", () => {
+  it("sleeps until the next step is due instead of waking every 100 ms", async () => {
+    const { service } = setup();
+    await service.tick();
+    expect(service.wait()).toBe(3_000);
+  });
+
+  it("rewrites the status file only when it changed, or once a minute", async () => {
+    const { service, statuses, advance } = setup();
+    await service.tick();
+    expect(statuses).toHaveLength(1);
+    for (let i = 0; i < 10; i += 1) {
+      advance(3_000);
+      await service.tick();
+    }
+    expect(statuses).toHaveLength(1);
+    advance(31_000);
+    await service.tick();
+    expect(statuses).toHaveLength(2);
+  });
+});

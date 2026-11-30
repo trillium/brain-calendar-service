@@ -67,10 +67,11 @@ export const createBrainIndex = () => {
   return {
     apply,
     ids,
-    /** Forget everything and index these beads, which must be every day bead. */
+    /** Index exactly these beads, which must be every day bead. */
     reset(all: readonly DayBead[]): Set<string> {
       const previous = ids();
-      beads.clear();
+      const present = new Set(all.map((b) => b.id));
+      for (const id of [...beads.keys()]) if (!present.has(id)) beads.delete(id);
       const dirty = apply(all);
       for (const id of previous) dirty.add(id);
       return dirty;

@@ -1,34 +1,21 @@
-// The live sync's state on disk: a sync token per source calendar and the push
-// channels it holds open with Google. One JSON file, mode 0600 (a channel token is
-// what authenticates Google's notifications), replaced atomically on every save.
+// The live sync's state on disk: a sync token per source calendar. One JSON file,
+// mode 0600, replaced atomically on every save.
 //
 // Losing it costs nothing permanent: every start re-reads each calendar in full,
-// which takes fresh tokens, and channels are re-created.
+// which takes fresh tokens.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 
-const channelSchema = z.object({
-  alias: z.string(),
-  calendarId: z.string(),
-  id: z.string(),
-  token: z.string(),
-  /** Empty until Google answers the watch request. */
-  resourceId: z.string(),
-  expiration: z.number(),
-});
-
 const stateSchema = z.object({
   version: z.literal(1),
   syncTokens: z.record(z.string(), z.string()),
-  channels: z.array(channelSchema),
 });
 
-export type StoredChannel = z.infer<typeof channelSchema>;
 export type LiveState = z.infer<typeof stateSchema>;
 
-const emptyState = (): LiveState => ({ version: 1, syncTokens: {}, channels: [] });
+const emptyState = (): LiveState => ({ version: 1, syncTokens: {} });
 
 /** Read the state file; a missing or unreadable one starts empty (and says why). */
 export const loadState = (path: string, warn: (line: string) => void): LiveState => {

@@ -6,9 +6,10 @@ directions, within seconds. It replaces the 15-minute `calendar:import` job.
 **The design is polling by sync token, with no inbound exposure.** Each Google calendar
 is asked "what changed since my token?" every 15 s, and brain is asked which day beads
 changed every 3 s. A question with nothing new costs about 0.25 s. Google push
-notifications would need a public HTTPS callback for Google to post to; the owner
-decided against opening one (2026-11-30), so the service is reachable from nowhere and
-polling is the design, not a fallback.
+notifications are not used: they would need a public HTTPS callback for Google to post
+to, and the owner decided against opening one (2026-11-30). There is no public address,
+no Funnel and no listening port, so the service is reachable from nowhere and polling is
+the design, not a fallback.
 
 Measured on mini0 under launchd, with real calendars (2026-11-30). Each time includes the
 test's own write.
@@ -80,8 +81,7 @@ day update day-2026-12-05 --set-metadata \
   midnight, the full import runs. It is the same code as `calendar:import`, and it
   re-reads every calendar and refreshes every token. A free/busy-only calendar cannot be
   watched or read by token, so it refreshes on this reconcile only.
-- **Never writes to a source calendar.** Every read carries `--readonly`. The watch and
-  stop calls are subscriptions, not event writes.
+- **Never writes to a source calendar.** Every read carries `--readonly`.
 
 ## Brain to Google
 
@@ -136,7 +136,10 @@ Echoes stop on both sides:
   `--actor brain-calendar-service`.
 - **Creates.** A create is made only right after a fresh read of the Brain calendar. If
   a create's answer was lost, the event shows up there under its entry id instead of
-  being created twice.
+  being created twice. Only an entry that starts on a day in the window (today through
+  today + `daysAhead`) is created: the full read covers only that window, so an older or
+  further-out entry with no event in view is left alone rather than created again on
+  every reconcile.
 
 The status file's counters (`googleInserts`, `googleUpdates`, `brainWrites`) stay flat
 once a change has settled. That is the check that no loop is running.
@@ -147,8 +150,8 @@ Before it writes, the sync makes sure every day in the window has its bead, crea
 that are missing with their month, quarter and year beads. The chain is
 `year-2027` ← `quarter-2027-q1` ← `month-2027-01` ← `day-2027-01-01`, with the titles the
 existing beads use. It creates parents first, never edits or removes a bead, and
-attributes every create to `brain-calendar-service`. `calendar:import --provision` does the
-same for a by-hand run.
+attributes every create to `brain-calendar-service`. This reconcile is the only path that
+provisions day beads.
 
 ## Run and operate
 
@@ -158,33 +161,11 @@ same for a by-hand run.
 | One reconcile, then exit | `pnpm run calendar:live --once` |
 | Is it up | `launchctl print "gui/$(id -u)/com.brain-calendar.live" \| head` |
 | What it is doing | `~/Library/Logs/brain-calendar/live.{out,err}.log`, one line per change |
-| Counters, last runs, recent errors, open channels | `~/Library/Application Support/brain-calendar/live/status.json` |
+| Counters, last runs, recent errors | `~/Library/Application Support/brain-calendar/live/status.json` (rewritten when counters or errors change, else once a minute) |
 | Restart | `launchctl kickstart -k "gui/$(id -u)/com.brain-calendar.live"` |
 
-Flags: `--sources`, `--allowlist`, `--state-dir`, `--push-url`, `--listen-host`,
-`--listen-port` (8867), `--poll-seconds`, `--brain-poll-seconds` (3),
-`--reconcile-seconds` (900), `--day-cli`, `--once`.
+Flags: `--sources`, `--allowlist`, `--state-dir`, `--poll-seconds` (15),
+`--brain-poll-seconds` (3), `--reconcile-seconds` (900), `--day-cli`, `--once`.
 
-The state file (`state.json`, mode 0600) holds the sync tokens and the push channels'
-secrets. Deleting it is safe: the next start re-reads everything and opens new channels.
-
-### Push notifications (built, not enabled)
-
-The service can also take Google push notifications (`events.watch`), which would cut
-Google-to-brain latency to a second or two and slow the poll to a 300 s safety net. They
-need a public HTTPS address, and none is approved, so the installed job runs without
-`--push-url` and opens no port. If an address is approved later: route it to the
-receiver, then add `--push-url`, `--listen-host` and `--listen-port` to the job.
-
-Google needs a public HTTPS address with a valid certificate. The receiver listens on
-`--listen-host:--listen-port` and accepts only a POST to the path of `--push-url` that
-carries:
-
-- an `X-Goog-Channel-ID` the service opened,
-- that channel's `X-Goog-Channel-Token` (a random 256-bit secret, compared in constant
-  time),
-- the `X-Goog-Resource-ID` Google returned for the channel.
-
-Anything else gets a bare 404 and causes no work. An accepted notification only asks for
-one read-only sync-token read of that calendar. Channels are opened for 7 days and
-renewed with a fresh id and token when under 24 h is left.
+The state file (`state.json`, mode 0600) holds the sync tokens. Deleting it is safe: the
+next start re-reads everything.

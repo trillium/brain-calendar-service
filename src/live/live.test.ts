@@ -323,3 +323,80 @@ describe("brain to Google", () => {
     expect(google.writes).toEqual([]);
   });
 });
+
+describe("reconcile", () => {
+  const X = () => entry("X", "2026-12-01T15:00:00-08:00", "2026-12-01T16:00:00-08:00");
+  const title = (dayId: string, key: string) =>
+    JSON.parse(brain.meta(dayId)[key] ?? "{}").title as string | undefined;
+
+  it("creates no second event for an entry once its day has left the window", async () => {
+    build();
+    brain.set("day-2026-12-01", "cal.x", X());
+    brain.addDays("2027-01-15");
+    brain.set(
+      "day-2027-01-15",
+      "cal.far",
+      entry("Far", "2027-01-15T15:00:00-08:00", "2027-01-15T16:00:00-08:00"),
+    );
+    await engine.reconcile();
+    await engine.settleDirty();
+    expect(google.writes).toEqual([`insert ${BRAIN_CAL}`]);
+    clock.tick(4 * 24 * 60 * 60);
+    for (let i = 0; i < 3; i += 1) {
+      await engine.reconcile();
+      const { settled } = await engine.settleDirty();
+      expect(settled.filter((s) => s.action === "create")).toEqual([]);
+    }
+    expect(google.writes).toEqual([`insert ${BRAIN_CAL}`]);
+  });
+
+  it("keeps when brain first saw an entry's value, so a later Google edit still wins", async () => {
+    build();
+    brain.set("day-2026-12-01", "cal.x", X());
+    await engine.reconcile();
+    await engine.settleDirty();
+    const id = google.live(BRAIN_CAL)[0]?.id as string;
+    clock.tick(10);
+    brain.set(
+      "day-2026-12-01",
+      "cal.x",
+      entry("brain first", "2026-12-01T15:00:00-08:00", "2026-12-01T16:00:00-08:00"),
+    );
+    await engine.pollBrain();
+    clock.tick(10);
+    google.edit(BRAIN_CAL, id, { summary: "Google later" });
+    clock.tick(10);
+    brain.set("day-2026-12-01", "note", "unrelated");
+    await engine.reconcile();
+    await engine.settleDirty();
+    expect(title("day-2026-12-01", "cal.x")).toBe("Google later");
+  });
+
+  it("does not let the restart import's own writes make brain look newer", async () => {
+    build();
+    brain.set("day-2026-12-01", "cal.x", X());
+    await engine.reconcile();
+    await engine.settleDirty();
+    const id = google.live(BRAIN_CAL)[0]?.id as string;
+    clock.tick(10);
+    brain.set(
+      "day-2026-12-01",
+      "cal.x",
+      entry("brain first", "2026-12-01T15:00:00-08:00", "2026-12-01T16:00:00-08:00"),
+    );
+    clock.tick(10);
+    google.edit(BRAIN_CAL, id, { summary: "Google later" });
+    google.put(WORK_CAL, {
+      id: "w1",
+      summary: "standup",
+      start: { dateTime: "2026-12-01T10:00:00-08:00" },
+      end: { dateTime: "2026-12-01T10:30:00-08:00" },
+    });
+    clock.tick(10);
+    build();
+    await engine.reconcile();
+    await engine.settleDirty();
+    expect(title("day-2026-12-01", "gcal.work.w1")).toBe("standup");
+    expect(title("day-2026-12-01", "cal.x")).toBe("Google later");
+  });
+});

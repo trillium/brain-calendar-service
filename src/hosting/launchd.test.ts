@@ -154,22 +154,12 @@ describe("the live sync job", () => {
     expect(plist).toContain("<string>/srv/secrets/gog-env</string>");
     expect(plist).toContain("<key>KeepAlive</key><true/>");
     expect(plist).not.toContain("StartInterval");
-    expect(plist).not.toContain("--push-url");
+    expect(plist).not.toContain("--poll-seconds");
   });
 
-  it("passes the push address and listener only when one is given", () => {
-    const plist = job(
-      {
-        ...withLive,
-        pushUrl: "https://edge.example/hook",
-        listenHost: "100.1.2.3",
-        listenPort: 9000,
-      },
-      ".live",
-    ).plist;
-    for (const v of ["--push-url", "https://edge.example/hook", "100.1.2.3", "9000"]) {
-      expect(plist).toContain(`<string>${v}</string>`);
-    }
+  it("passes the poll interval only when one is given", () => {
+    const plist = job({ ...withLive, pollSeconds: 30 }, ".live").plist;
+    for (const v of ["--poll-seconds", "30"]) expect(plist).toContain(`<string>${v}</string>`);
   });
 
   it("carries no secret and no delete switch", () => {
@@ -179,14 +169,11 @@ describe("the live sync job", () => {
     }
   });
 
-  it("rejects relative paths, a plain-http push address and a too-short poll", () => {
+  it("rejects relative paths and a too-short poll", () => {
     expect(() => buildJobs({ ...withLive, importSourcesFile: "sources.json" })).toThrow(
       HostConfigError,
     );
     expect(() => buildJobs({ ...withLive, writeAllowlistFile: "allow.json" })).toThrow(
-      HostConfigError,
-    );
-    expect(() => buildJobs({ ...withLive, pushUrl: "http://edge.example/hook" })).toThrow(
       HostConfigError,
     );
     expect(() => buildJobs({ ...withLive, pollSeconds: 1 })).toThrow(HostConfigError);
@@ -196,7 +183,7 @@ describe("the live sync job", () => {
     if (process.platform !== "darwin") return;
     const dir = mkdtempSync(join(tmpdir(), "bcs-live-"));
     const file = join(dir, "live.plist");
-    writeFileSync(file, job({ ...withLive, pushUrl: "https://e.example/h" }, ".live").plist);
+    writeFileSync(file, job({ ...withLive, pollSeconds: 30 }, ".live").plist);
     expect(execFileSync("plutil", ["-lint", file], { encoding: "utf8" })).toContain("OK");
   });
 });

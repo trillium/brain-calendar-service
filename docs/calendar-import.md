@@ -45,10 +45,9 @@ bead in the window to exactly what the calendars hold:
   `gcal.<alias>.busy_<start>_<end>` with the title `busy`.
 - **Only its own keys.** It sets and removes keys under `gcal.` and nothing else on a bead.
 - **No silent loss.** A source that cannot be read keeps the entries it already had and
-  the run exits 1. A day with no bead is reported as `missing`, and the run exits 1 if that
-  day had events to write, unless `--provision` is given: then every missing day bead in
-  the window is created first, with its month, quarter and year beads. `calendar:live`
-  always provisions.
+  the run exits 1. A day with no bead is reported as `missing`, never created, and the run
+  exits 1 if that day had events to write. `calendar:live` provisions every missing day
+  bead in the window (with its month, quarter and year beads) on each reconcile.
 - **Brain's own events stay out.** An event the live sync pushed from a brain entry
   (`bcs-origin=brain`, `docs/live-sync.md`) is not imported as a `gcal.*` copy.
 - **Window.** Today through today + `daysAhead`, in the sources file's time zone.
@@ -83,7 +82,6 @@ set -a; . ~/.config/gog/env; set +a
 pnpm run calendar:import --dry-run      # reads Google and the day beads, writes nothing
 pnpm run calendar:import                # writes the day beads
 pnpm run calendar:import --json         # the full report: per source, per day
-pnpm run calendar:import --provision    # create missing day beads in the window first
 ```
 
 ### Keep it running

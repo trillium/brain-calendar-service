@@ -108,8 +108,8 @@ export const createLiveEngine = (deps: EngineDeps) => {
 
   const reconcile = async (): Promise<ImportReport> => {
     await ensureDays(window().days);
-    const report = await importAll();
     const beads = await deps.feed.updatedAfter(undefined);
+    const report = await importAll();
     advance(beads.map((b) => b.updatedAt));
     index.reset(beads);
     markDirty([...index.ids(), ...mirror.entries()]);
@@ -183,6 +183,7 @@ export const createLiveEngine = (deps: EngineDeps) => {
       ensureDays,
       index,
       mirror,
+      windowDays: new Set(window().days),
       now: deps.now,
     };
     return settleAll(target, ids);

@@ -50,11 +50,7 @@ export interface HostConfig {
   readonly importSourcesFile?: string;
   /** Absolute path of the write allowlist the live sync pushes under. */
   readonly writeAllowlistFile?: string;
-  /** Public https address Google posts change notifications to; polling without one. */
-  readonly pushUrl?: string;
-  readonly listenHost?: string;
-  readonly listenPort?: number;
-  /** How often each calendar is read when no notification came. */
+  /** How often each calendar is read by its sync token. */
   readonly pollSeconds?: number;
 }
 
@@ -108,9 +104,6 @@ const validateLive = (c: HostConfig): void => {
   if (c.importSourcesFile !== undefined) requireAbsolute("importSourcesFile", c.importSourcesFile);
   if (c.writeAllowlistFile !== undefined) {
     requireAbsolute("writeAllowlistFile", c.writeAllowlistFile);
-  }
-  if (c.pushUrl !== undefined && !/^https:\/\/[^/]+\/./.test(c.pushUrl)) {
-    throw new HostConfigError(`pushUrl must be an https address with a path: ${c.pushUrl}`);
   }
   if ((c.pollSeconds ?? MIN_POLL_SECONDS) < MIN_POLL_SECONDS) {
     throw new HostConfigError(`pollSeconds must be at least ${MIN_POLL_SECONDS}`);
@@ -211,12 +204,6 @@ const syncJob = (c: HostConfig, calendar: string): Job => {
 // on the write allowlist; the allowlist is a host file, never a flag here.
 const liveFlags = (c: HostConfig): string[] => [
   ...(c.writeAllowlistFile === undefined ? [] : ["--allowlist", c.writeAllowlistFile]),
-  ...(c.pushUrl === undefined
-    ? []
-    : [
-        ...["--push-url", c.pushUrl, "--listen-host", c.listenHost ?? "127.0.0.1"],
-        ...["--listen-port", String(c.listenPort ?? 8867)],
-      ]),
   ...(c.pollSeconds === undefined ? [] : ["--poll-seconds", String(c.pollSeconds)]),
 ];
 

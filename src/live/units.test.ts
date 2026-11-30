@@ -1,8 +1,7 @@
-// The pure pieces of the live sync: the conflict rule, entries, the mirror, channel checks.
+// The pure pieces of the live sync: the conflict rule, entries, the mirror.
 
 import { describe, expect, it } from "vitest";
 import type { ProviderEvent } from "../adapters/provider.js";
-import { verifyNotification } from "./channels.js";
 import { type BrainSide, decide, type GoogleSide } from "./decide.js";
 import {
   dayOfFields,
@@ -14,7 +13,6 @@ import {
   parseEntry,
 } from "./entry.js";
 import { createBrainOriginMirror } from "./mirror.js";
-import type { StoredChannel } from "./state.js";
 
 const fields = (title: string, start = "2026-12-01T15:00:00-08:00") => ({
   title,
@@ -172,45 +170,5 @@ describe("the brain-origin mirror", () => {
     mirror.reset([tagged("g1", "x", "e1")]);
     expect(mirror.apply([tagged("g1", "x", "e1")]).size).toBe(0);
     expect(mirror.owns({ id: "other", privateProperties: {} })).toBe(false);
-  });
-});
-
-describe("push notification checks", () => {
-  const channel: StoredChannel = {
-    alias: "brain",
-    calendarId: "c",
-    id: "bcs-brain-1",
-    token: "s".repeat(64),
-    resourceId: "res-1",
-    expiration: 0,
-  };
-  const n = {
-    channelId: "bcs-brain-1",
-    token: "s".repeat(64),
-    resourceId: "res-1",
-    state: "exists",
-  };
-
-  it("accepts a notification for an open channel with its token and resource", () => {
-    expect(verifyNotification([channel], n)).toEqual({ ok: true, alias: "brain", sync: false });
-  });
-
-  it.each([
-    ["an unknown channel", { ...n, channelId: "other" }],
-    ["a wrong token", { ...n, token: "t".repeat(64) }],
-    ["no token", { ...n, token: undefined }],
-    ["a different resource", { ...n, resourceId: "res-2" }],
-  ])("refuses %s", (_name, bad) => {
-    expect(verifyNotification([channel], bad).ok).toBe(false);
-  });
-
-  it("accepts the first sync message before the resource id is known, and marks it", () => {
-    const pending = { ...channel, resourceId: "" };
-    expect(verifyNotification([pending], { ...n, state: "sync" })).toEqual({
-      ok: true,
-      alias: "brain",
-      sync: true,
-    });
-    expect(verifyNotification([pending], n).ok).toBe(false);
   });
 });

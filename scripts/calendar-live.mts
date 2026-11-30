@@ -2,13 +2,11 @@
 // calendar:live - the always-on two-way calendar sync (docs/live-sync.md).
 //
 //   pnpm run calendar:live [--sources <file>] [--allowlist <file>] [--state-dir <dir>]
-//     [--push-url https://host/path --listen-host <ip> --listen-port 8867]
 //     [--poll-seconds 15] [--brain-poll-seconds 3] [--reconcile-seconds 900] [--once]
 //
 // Google to brain: every source calendar in the sources file, read only (gog
-// --readonly), by sync token, onto brain day beads. With --push-url, Google tells the
-// service when a calendar changed (events.watch) and polling slows to a safety net;
-// without it, each calendar is read every --poll-seconds.
+// --readonly), by sync token, onto brain day beads: each calendar is read every
+// --poll-seconds. Google push notifications are not used (no public address).
 // Brain to Google: entries authored on day beads (`cal.<id>`) are pushed to the one
 // source marked "push": true, and only if that calendar is on the write allowlist.
 // Nothing is ever deleted on Google. --once runs one full reconcile and exits.
@@ -22,15 +20,12 @@ import { createBeadsPeriodStore } from "../src/adapters/beads/period-store.ts";
 import { createGogProvider } from "../src/adapters/gog/provider.ts";
 import { createGogReader } from "../src/adapters/gog/reader.ts";
 import { createGogSyncReader } from "../src/adapters/gog/sync-reader.ts";
-import { createGogChannelClient } from "../src/adapters/gog/watch.ts";
 import type { PeriodKind } from "../src/import/provision.ts";
 import { loadSources } from "../src/import/sources.ts";
-import { verifyNotification } from "../src/live/channels.ts";
 import * as count from "../src/live/counting.ts";
 import { createLiveEngine } from "../src/live/engine.ts";
 import { createLiveService } from "../src/live/service.ts";
 import { loadState, saveState } from "../src/live/state.ts";
-import { startWebhook } from "../src/live/webhook.ts";
 import { isWritable, loadAllowlist, writePolicy } from "../src/sync/loop/allowlist.ts";
 
 const args = process.argv.slice(2);
@@ -54,7 +49,6 @@ const allowlistPath = value(
   process.env.SYNC_WRITE_ALLOWLIST ?? join(home, ".config/brain-calendar/write-allowlist.json"),
 );
 const stateDir = value("state-dir", join(home, "Library/Application Support/brain-calendar/live"));
-const pushUrl = value("push-url", "");
 mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 const statePath = join(stateDir, "state.json");
 const state = loadState(statePath, log);
@@ -90,24 +84,12 @@ const engine = createLiveEngine({
   tokens,
 });
 
-const channels =
-  pushUrl === ""
-    ? undefined
-    : {
-        clientFor: (account: string) => createGogChannelClient({ account }),
-        address: pushUrl,
-        state,
-        save: () => saveState(statePath, state),
-        now: () => Date.now(),
-        log,
-      };
-
 const service = createLiveService({
   engine,
   config,
   intervals: {
     brainPollMs: seconds("brain-poll-seconds", 3),
-    googlePollMs: seconds("poll-seconds", channels === undefined ? 15 : 300),
+    googlePollMs: seconds("poll-seconds", 15),
     reconcileMs: seconds("reconcile-seconds", 900),
     retryMs: 60_000,
   },
@@ -117,7 +99,6 @@ const service = createLiveService({
   saveState: () => saveState(statePath, state),
   writeStatus: (status) =>
     writeFileSync(join(stateDir, "status.json"), `${JSON.stringify(status, null, 2)}\n`),
-  ...(channels === undefined ? {} : { channels }),
   log,
   now: () => new Date(),
 });
@@ -125,7 +106,7 @@ const service = createLiveService({
 const writable = pushSource !== undefined && isWritable(allowlist, "google", pushSource.calendarId);
 log(
   `start sources=${config.sources.length} push=${pushSource?.alias ?? "none"} writable=${writable} ` +
-    `mode=${channels === undefined ? "poll" : "push"} state=${statePath}`,
+    `state=${statePath}`,
 );
 
 if (flag("once")) {
@@ -134,19 +115,6 @@ if (flag("once")) {
   process.exit(counters.errors === 0 ? 0 : 1);
 }
 
-if (channels !== undefined) {
-  const server = await startWebhook({
-    host: value("listen-host", "127.0.0.1"),
-    port: Number(value("listen-port", "8867")),
-    path: new URL(pushUrl).pathname,
-    verify: (n) => verifyNotification(state.channels, n),
-    onChange: (alias) => service.notify(alias),
-  });
-  log(`webhook listening on ${value("listen-host", "127.0.0.1")}:${value("listen-port", "8867")}`);
-  const close = () => server.close();
-  process.once("SIGTERM", close);
-  process.once("SIGINT", close);
-}
 process.once("SIGTERM", () => service.stop());
 process.once("SIGINT", () => service.stop());
 await service.run();

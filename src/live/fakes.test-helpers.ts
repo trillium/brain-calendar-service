@@ -38,6 +38,14 @@ const drafted = (prior: ProviderEvent | undefined, id: string, d: EventDraft): P
 
 type NewEvent = Omit<ProviderEvent, "privateProperties"> & Partial<ProviderEvent>;
 
+const instant = (t: ProviderEvent["start"]): number =>
+  Date.parse(t?.dateTime ?? `${t?.date ?? ""}T00:00:00Z`);
+
+/** Google's timeMin/timeMax: an event overlapping the window, or one with no times. */
+const overlaps = (e: ProviderEvent, w: { from: string; to: string }): boolean =>
+  e.start === undefined ||
+  (instant(e.start) < Date.parse(w.to) && instant(e.end ?? e.start) > Date.parse(w.from));
+
 export const fakeGoogle = (clock: Clock) => {
   const events = new Map<string, Map<string, ProviderEvent>>();
   const logs = new Map<string, { id: string; stub: boolean }[]>();
@@ -64,8 +72,8 @@ export const fakeGoogle = (clock: Clock) => {
     return { events: [...seen.values()], nextSyncToken: String(log.length) };
   };
   const reader: IncrementalReader = {
-    full: async (cal) => ({
-      events: [...(events.get(cal)?.values() ?? [])],
+    full: async (cal, window) => ({
+      events: [...(events.get(cal)?.values() ?? [])].filter((e) => overlaps(e, window)),
       nextSyncToken: String(logs.get(cal)?.length ?? 0),
     }),
     changes,
