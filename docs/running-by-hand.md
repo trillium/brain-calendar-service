@@ -98,7 +98,9 @@ pnpm run calendar:register --remote-id <throwaway calendar id> --name throwaway
 GOG_ACCOUNT=<address> pnpm run sync:once --calendar <throwaway calendar id>
 ```
 The live path refuses a calendar that is not in `calendar_calendar`, so register
-it first; the register command never calls a provider. Run `sync:once` for real
+it first; the register command never calls a provider. Registering lets it read the
+calendar; it writes only when the calendar's remote id is on the write allowlist
+(`docs/calendar-import.md`), and otherwise fails the round with a policy refusal. Run `sync:once` for real
 only against a calendar created for the test, never an existing one. The output
 below predates the registry, when a bare `--calendar cal-1` was accepted; the
 two-command form was run live against a throwaway Google calendar (see
