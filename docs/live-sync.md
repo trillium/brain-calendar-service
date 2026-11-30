@@ -80,7 +80,9 @@ day update day-2026-12-05 --set-metadata \
 - **Safety net.** At start, every `--reconcile-seconds` (default 900) and at local
   midnight, the full import runs. It is the same code as `calendar:import`, and it
   re-reads every calendar and refreshes every token. A free/busy-only calendar cannot be
-  watched or read by token, so it refreshes on this reconcile only.
+  watched or read by token, so it refreshes on this reconcile only. A reconcile that
+  could not read every calendar counts as failed. Nothing is pushed or pulled until the
+  first reconcile succeeds, so until then a failed one is retried after 15 s.
 - **Never writes to a source calendar.** Every read carries `--readonly`.
 
 ## Brain to Google

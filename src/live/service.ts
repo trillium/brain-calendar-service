@@ -96,7 +96,7 @@ const createStepper = (deps: ServiceDeps) => {
 };
 
 /** A reconcile that could not read a calendar left its sync token and mirror unset. */
-export class ReconcileIncomplete extends Error {
+class ReconcileIncomplete extends Error {
   override readonly name = "ReconcileIncomplete";
 }
 
