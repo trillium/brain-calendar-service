@@ -93,4 +93,25 @@ describe("the live service loop", () => {
     await service.tick();
     expect(calls).toBe(4);
   });
+
+  it("retries a first reconcile that could not read a calendar after 15 s", async () => {
+    let calls = 0;
+    let googleDown = true;
+    const { service, advance, statuses } = setup(async () => {
+      calls += 1;
+      if (!googleDown) return report;
+      const failed = { alias: "work", mode: "events", state: "failed" } as const;
+      const sources = [{ ...failed, perDay: {}, events: 0 }];
+      return { ...report, ok: false, sources } satisfies ImportReport;
+    });
+    await service.tick();
+    expect(statuses.at(-1)).toMatchObject({ counters: { errors: 1 } });
+    googleDown = false;
+    advance(15_000);
+    await service.tick();
+    expect(calls).toBe(2);
+    advance(15_000);
+    await service.tick();
+    expect(calls).toBe(2);
+  });
 });

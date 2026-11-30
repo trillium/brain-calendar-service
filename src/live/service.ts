@@ -11,8 +11,9 @@
 //
 // A step that throws is a typed, logged failure counted in the status file, and the
 // work it held is retried: a sync token only advances after its writes landed, and a
-// brain entry whose write failed is settled again after retryMs. Until the first
-// reconcile succeeds nothing is pushed, so a failed one is retried after 15 s at most.
+// brain entry whose write failed is settled again after retryMs. A reconcile that
+// could not read every calendar is a failure too. Until the first reconcile succeeds
+// nothing is pushed or pulled, so a failed one is retried after 15 s at most.
 
 import type { ImportReport } from "../import/run.js";
 import type { ImportConfig } from "../import/sources.js";
@@ -94,9 +95,19 @@ const createStepper = (deps: ServiceDeps) => {
   };
 };
 
-const summarise = (r: ImportReport): string =>
-  `ok=${r.ok} days_written=${r.days.filter((d) => d.state === "written").length} ` +
-  `sources_failed=${r.sources.filter((s) => s.state !== "read").length}`;
+/** A reconcile that could not read a calendar left its sync token and mirror unset. */
+export class ReconcileIncomplete extends Error {
+  override readonly name = "ReconcileIncomplete";
+}
+
+const summarise = (r: ImportReport): string => {
+  const failed = r.sources.filter((s) => s.state !== "read").length;
+  const line =
+    `ok=${r.ok} days_written=${r.days.filter((d) => d.state === "written").length} ` +
+    `sources_failed=${failed}`;
+  if (failed > 0) throw new ReconcileIncomplete(line);
+  return line;
+};
 
 export const createLiveService = (deps: ServiceDeps) => {
   const { engine, intervals, config } = deps;
