@@ -8,10 +8,11 @@
 // bare name against its own PATH, not the job's, so `pnpm` would not be found.
 // env and bash both read the job's PATH, which is built from HostConfig.binDirs.
 //
-// Three kinds of job:
-//   dolt  the service's own Dolt server, restarted if it dies
-//   mcp   the bearer-protected HTTP MCP entry, restarted if it dies
-//   sync  one job per calendar, run on an interval (not kept alive)
+// Four kinds of job:
+//   dolt    the service's own Dolt server, restarted if it dies
+//   mcp     the bearer-protected HTTP MCP entry, restarted if it dies
+//   sync    one job per calendar, run on an interval (not kept alive)
+//   import  the read-only Google-to-brain import, on an interval, when a sources file is given
 //
 // Secrets never appear in a plist. The MCP token is a file path; gog's keyring
 // variables are sourced from a file at run time. A plist is readable by anyone
@@ -19,6 +20,7 @@
 // effectively public to that machine.
 
 import { isAbsolute, join } from "node:path";
+import { renderPlist } from "./plist.js";
 
 export interface HostConfig {
   /** Label namespace, e.g. `com.example.brain-calendar`. Reverse-DNS, no spaces. */
@@ -43,6 +45,9 @@ export interface HostConfig {
   readonly syncIntervalSeconds: number;
   /** Sync jobs only READ and plan unless this is true. */
   readonly live: boolean;
+  /** Absolute path of the import sources file; no import job without one. */
+  readonly importSourcesFile?: string;
+  readonly importIntervalSeconds?: number;
 }
 
 interface Job {
@@ -59,52 +64,9 @@ export class HostConfigError extends Error {
 }
 
 const MIN_INTERVAL_SECONDS = 60;
+const DEFAULT_IMPORT_INTERVAL = 900;
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
 const CALENDAR_ID = /^(cal-)?[1-9][0-9]{0,17}$/;
-
-const escapeXml = (value: string): string =>
-  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-const str = (value: string): string => `<string>${escapeXml(value)}</string>`;
-
-const dict = (entries: Record<string, string>): string =>
-  `<dict>${Object.entries(entries)
-    .map(([k, v]) => `<key>${escapeXml(k)}</key>${str(v)}`)
-    .join("")}</dict>`;
-
-interface PlistSpec {
-  readonly label: string;
-  readonly args: readonly string[];
-  readonly env: Record<string, string>;
-  readonly workingDirectory: string;
-  readonly stdout: string;
-  readonly stderr: string;
-  /** `keepAlive` for servers; an interval in seconds for periodic jobs. */
-  readonly schedule: "keepAlive" | number;
-}
-
-const renderPlist = (spec: PlistSpec): string => {
-  const schedule =
-    spec.schedule === "keepAlive"
-      ? "<key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>"
-      : `<key>RunAtLoad</key><true/>\n  <key>StartInterval</key><integer>${spec.schedule}</integer>`;
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>${str(spec.label)}
-  <key>ProgramArguments</key>
-  <array>${spec.args.map(str).join("")}</array>
-  <key>WorkingDirectory</key>${str(spec.workingDirectory)}
-  <key>EnvironmentVariables</key>${dict(spec.env)}
-  ${schedule}
-  <key>ProcessType</key><string>Background</string>
-  <key>StandardOutPath</key>${str(spec.stdout)}
-  <key>StandardErrorPath</key>${str(spec.stderr)}
-</dict>
-</plist>
-`;
-};
 
 const requireAbsolute = (name: string, value: string): void => {
   if (!isAbsolute(value)) throw new HostConfigError(`${name} must be an absolute path: ${value}`);
@@ -131,6 +93,10 @@ const validateHostConfig = (c: HostConfig): void => {
     if (!CALENDAR_ID.test(id)) throw new HostConfigError(`bad calendar id: ${id}`);
   }
   if (c.doltPort === c.mcpPort) throw new HostConfigError("doltPort and mcpPort must differ");
+  if (c.importSourcesFile !== undefined) requireAbsolute("importSourcesFile", c.importSourcesFile);
+  if ((c.importIntervalSeconds ?? DEFAULT_IMPORT_INTERVAL) < MIN_INTERVAL_SECONDS) {
+    throw new HostConfigError(`importIntervalSeconds must be at least ${MIN_INTERVAL_SECONDS}`);
+  }
 };
 
 const common = (c: HostConfig, name: string) => ({
@@ -139,8 +105,10 @@ const common = (c: HostConfig, name: string) => ({
   stderr: join(c.logDir, `${name}.err.log`),
 });
 
+const jobPath = (c: HostConfig): string => [...c.binDirs, "/usr/bin", "/bin"].join(":");
+
 const baseEnv = (c: HostConfig): Record<string, string> => ({
-  PATH: [...c.binDirs, "/usr/bin", "/bin"].join(":"),
+  PATH: jobPath(c),
   CALENDAR_DB_HOST: "127.0.0.1",
   CALENDAR_DB_PORT: String(c.doltPort),
 });
@@ -219,11 +187,39 @@ const syncJob = (c: HostConfig, calendar: string): Job => {
   };
 };
 
+// The import reads Google through gog with --readonly and writes brain day beads
+// through the `day` store CLI, so binDirs must hold gog and the day wrapper. It
+// takes no write flag of any kind: there is no live switch for it to be given.
+const importJob = (c: HostConfig, sourcesFile: string): Job => {
+  const label = `${c.labelPrefix}.import`;
+  return {
+    label,
+    fileName: `${label}.plist`,
+    plist: renderPlist({
+      label,
+      args: [
+        "/bin/bash",
+        "-c",
+        SOURCE_THEN_EXEC,
+        "bash",
+        c.gogEnvFile,
+        ...["pnpm", "run", "--silent", "calendar:import", "--sources", sourcesFile],
+      ],
+      env: { PATH: jobPath(c) },
+      ...common(c, "import"),
+      schedule: c.importIntervalSeconds ?? DEFAULT_IMPORT_INTERVAL,
+    }),
+  };
+};
+
 export const buildJobs = (config: HostConfig): Job[] => {
   validateHostConfig(config);
   return [
     doltJob(config),
     mcpJob(config),
     ...config.calendars.map((calendar) => syncJob(config, calendar)),
+    ...(config.importSourcesFile === undefined
+      ? []
+      : [importJob(config, config.importSourcesFile)]),
   ];
 };

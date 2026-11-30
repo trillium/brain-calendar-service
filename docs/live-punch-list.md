@@ -49,8 +49,9 @@ runbook's own L3/L4.
    that client JSON imported (`gog auth credentials <credentials.json>`) and one browser
    consent (`gog auth add <address>`). Only the owner can do either. This is the one item
    that blocks the soak.
-2. **Name the calendar and grant write permission** (the SyncPolicy allowlist). Until then
-   generated sync jobs are read-only dry-runs.
+2. **Name the calendar and grant write permission** (the write allowlist file, see
+   `docs/calendar-import.md`). Until then generated sync jobs are read-only dry-runs, and a
+   live job for a calendar that is not allowlisted writes nothing.
 3. **Dolt: own server or the fleet one.** The hosting design uses the service's own Dolt.
    A migration against the fleet-shared Dolt is human-paused by `AGENTS.md`.
 4. **Install on the host**: `launchctl bootstrap` the generated plists, keep the Mac awake,

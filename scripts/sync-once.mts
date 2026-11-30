@@ -15,12 +15,21 @@
 // the cursor only after every one succeeded; a round that had to skip something
 // exits non-zero with the cursor held. Events that are not ours are reported and
 // never imported. Each live round appends one line to evidence/soak/report.json.
+//
+// Writes go only to a calendar on the write allowlist: `--allowlist <file>`, else
+// SYNC_WRITE_ALLOWLIST, else ~/.config/brain-calendar/write-allowlist.json when it
+// exists. With none of those, nothing is writable and a round that would push fails
+// with a policy refusal before gog is asked to write.
 
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { createConnection } from "mysql2/promise";
 import { resolveCalendar } from "../src/adapters/dolt/calendar-registry.ts";
 import { config, ROOT } from "../src/adapters/dolt/config.mjs";
 import { gogProviderFromEnv } from "../src/adapters/gog/provider.ts";
 import { execRunner, recordingRunner } from "../src/adapters/gog/runner.ts";
+import { isWritable, loadAllowlist } from "../src/sync/loop/allowlist.ts";
 import type { ApplyResult } from "../src/sync/orchestration/apply.ts";
 import { SOURCE_DATABASE, type SyncPlan } from "../src/sync/orchestration/plan.ts";
 import { runRound } from "../src/sync/orchestration/round.ts";
@@ -37,6 +46,12 @@ const PROVIDER = "google";
 const SOAK_REPORT = soakReportPath(process.env, ROOT);
 const dryRun = flag("dry-run");
 const json = flag("json");
+const DEFAULT_ALLOWLIST = join(homedir(), ".config/brain-calendar/write-allowlist.json");
+const allowlistPath =
+  value("allowlist", "") ||
+  process.env.SYNC_WRITE_ALLOWLIST ||
+  (existsSync(DEFAULT_ALLOWLIST) ? DEFAULT_ALLOWLIST : undefined);
+const allowlist = loadAllowlist(allowlistPath);
 const conn = await createConnection(config);
 
 /**
@@ -108,8 +123,11 @@ try {
     provider,
     calendar: { id: calendarId, registered },
     dryRun,
+    allowlist,
     providerCalls: () => recorder.calls,
   });
+  const writable =
+    registered !== null && isWritable(allowlist, registered.provider, registered.remoteCalendarId);
   const soak = applied === null ? null : recordSoakRound(SOAK_REPORT, soakEntry(plan, applied));
 
   if (json) {
@@ -118,7 +136,7 @@ try {
     console.log(
       `sync:once calendar=${calendarId} dryRun=${dryRun} push=${plan.push.length} ` +
         `pull=${plan.pull.length} conflicts_quarantined=${plan.conflictsQuarantined} ` +
-        `foreign=${plan.foreign.length}`,
+        `foreign=${plan.foreign.length} writable=${writable} allowlist=${allowlistPath ?? "none"}`,
     );
     for (const line of describeObservations(plan)) console.log(`sync:once ${line}`);
     if (applied !== null) console.log(`sync:once ${describeApply(applied)}`);

@@ -131,3 +131,39 @@ describe.skipIf(process.platform !== "darwin")("plutil", () => {
     expect(spawnSync("plutil", ["-lint", file]).status).not.toBe(0);
   });
 });
+
+describe("the import job", () => {
+  const withImport: HostConfig = {
+    ...base,
+    importSourcesFile: "/srv/secrets/import-sources.json",
+    importIntervalSeconds: 900,
+  };
+
+  it("exists only when a sources file is given", () => {
+    expect(buildJobs(base).some((j) => j.label.endsWith(".import"))).toBe(false);
+    expect(buildJobs(withImport).map((j) => j.label)).toContain("com.example.bcs.import");
+  });
+
+  it("runs calendar:import on its interval, after sourcing gog's env file", () => {
+    const plist = job(withImport, ".import").plist;
+    expect(plist).toContain("<string>calendar:import</string>");
+    expect(plist).toContain("<string>/srv/secrets/import-sources.json</string>");
+    expect(plist).toContain("<string>/srv/secrets/gog-env</string>");
+    expect(plist).toContain("<key>StartInterval</key><integer>900</integer>");
+    expect(plist).not.toContain("<key>KeepAlive</key>");
+  });
+
+  it("is never given a write switch, even on a live host", () => {
+    const plist = job({ ...withImport, live: true }, ".import").plist;
+    for (const flag of ["--live", "--allowlist", "sync:once", "MCP_AUTH_TOKEN_FILE"]) {
+      expect(plist).not.toContain(flag);
+    }
+  });
+
+  it("rejects a relative sources path and a too-short interval", () => {
+    expect(() => buildJobs({ ...withImport, importSourcesFile: "sources.json" })).toThrow(
+      HostConfigError,
+    );
+    expect(() => buildJobs({ ...withImport, importIntervalSeconds: 10 })).toThrow(HostConfigError);
+  });
+});

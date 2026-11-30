@@ -4,10 +4,14 @@
 // human step (docs/hosting.md).
 //
 //   pnpm run launchd:gen --out ~/brain-calendar-launchd --account me@example.com \
-//     --token-file ~/.config/brain-calendar/mcp-token --calendar 1 [--live]
+//     --token-file ~/.config/brain-calendar/mcp-token --calendar 1 [--live] \
+//     [--import-sources ~/.config/brain-calendar/import-sources.json --import-interval 900]
 //
 // Without --live the sync jobs run `sync:once --dry-run`: they read the calendar and
-// write nothing. --live is the switch that lets a job write to a calendar.
+// write nothing. --live is the switch that lets a job write to a calendar, and only
+// to one on the write allowlist. --import-sources adds the read-only Google-to-brain
+// import job (docs/calendar-import.md); it has no live switch because it never writes
+// to Google.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -45,6 +49,12 @@ const config: HostConfig = {
   calendars: all("calendar"),
   syncIntervalSeconds: Number(one("interval", "300")),
   live: has("live"),
+  ...(all("import-sources").length > 0
+    ? {
+        importSourcesFile: resolve(one("import-sources")),
+        importIntervalSeconds: Number(one("import-interval", "900")),
+      }
+    : {}),
 };
 
 const out = resolve(one("out"));
