@@ -3,6 +3,25 @@
 One always-on process keeps brain day beads and Google Calendar in step, in both
 directions, within seconds. It replaces the 15-minute `calendar:import` job.
 
+**The design is polling by sync token, with no inbound exposure.** Each Google calendar
+is asked "what changed since my token?" every 15 s, and brain is asked which day beads
+changed every 3 s. A question with nothing new costs about 0.25 s. Google push
+notifications would need a public HTTPS callback for Google to post to; the owner
+decided against opening one (2026-11-30), so the service is reachable from nowhere and
+polling is the design, not a fallback.
+
+Measured on mini0 under launchd, with real calendars (2026-11-30). Each time includes the
+test's own write.
+
+| Change | Seconds until the other side shows it |
+|---|---|
+| an entry written or edited in brain, to the Brain calendar | 2.1, then 3.3, 6.1, 3.6, 3.3, 3.6 (mean 4.0) |
+| an event edited in Google, to its day bead | 2.7, then 7.6, 7.4, 5.8, 6.5, 11.7 (mean 7.8) |
+| an event created in Google, to its day bead | 7.4 |
+
+Google-to-brain latency is up to the 15 s poll plus about 1-2 s to write the bead. Brain to
+Google is up to the 3 s check plus about 1 s for the Google write.
+
 ```mermaid
 flowchart LR
   subgraph google["Google Calendar"]
@@ -16,7 +35,7 @@ flowchart LR
   subgraph brain["brain day store"]
     day["day-YYYY-MM-DD beads\ngcal.* (from Google)\ncal.* (written in brain)"]
   end
-  src -->|"events.watch notification\nor poll, then events.list?syncToken"| pull
+  src -->|"events.list?syncToken\nevery 15 s"| pull
   brainCal --> pull
   pull -->|"day update --set/--unset-metadata"| day
   day -->|"day list --updated-after\n(every 3 s)"| push
@@ -47,14 +66,11 @@ day update day-2026-12-05 --set-metadata \
 
 ## Google to brain
 
-- **Event-driven.** With `--push-url`, the service opens a Google push channel
-  (`events.watch`) on every source calendar it can watch. Google posts to that URL when
-  a calendar changes. The service then reads only what changed:
-  `events.list?syncToken=…` through `gog api call --readonly`. A no-change read takes
-  about 0.25 s.
-- **Without a push URL**, the same read runs on every calendar every `--poll-seconds`
-  (default 15). With push on, the poll slows to every 300 s and stays only as a safety
-  net.
+- **Incremental reads.** Every `--poll-seconds` (15), each calendar is read for what
+  changed since its token: `events.list?syncToken=…` through `gog api call --readonly`.
+  Nothing new comes back as an empty answer in about 0.25 s, so a quiet calendar costs
+  one cheap read per poll (about 40,000 a day for 8 calendars, far inside the Calendar
+  API quota).
 - **Stored sync tokens.** There is one token per calendar, in the state file. When
   Google answers 410 (`fullSyncRequired`), that calendar is read again in full. Keys it
   no longer has are removed.
@@ -152,7 +168,13 @@ Flags: `--sources`, `--allowlist`, `--state-dir`, `--push-url`, `--listen-host`,
 The state file (`state.json`, mode 0600) holds the sync tokens and the push channels'
 secrets. Deleting it is safe: the next start re-reads everything and opens new channels.
 
-### The push callback
+### Push notifications (built, not enabled)
+
+The service can also take Google push notifications (`events.watch`), which would cut
+Google-to-brain latency to a second or two and slow the poll to a 300 s safety net. They
+need a public HTTPS address, and none is approved, so the installed job runs without
+`--push-url` and opens no port. If an address is approved later: route it to the
+receiver, then add `--push-url`, `--listen-host` and `--listen-port` to the job.
 
 Google needs a public HTTPS address with a valid certificate. The receiver listens on
 `--listen-host:--listen-port` and accepts only a POST to the path of `--push-url` that

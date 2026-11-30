@@ -122,7 +122,7 @@ It needs no Dolt, no MCP job and no token, so it can be installed on its own.
 | Flag | What it does |
 |---|---|
 | `--allowlist <file>` | the write allowlist it pushes under |
-| `--push-url <https url>` | turns on Google push notifications; also takes `--listen-host <ip>` and `--listen-port <port>` (8867) for the receiver |
+| `--push-url <https url>` | turns on Google push notifications; also takes `--listen-host <ip>` and `--listen-port <port>` (8867) for the receiver. Not used on mini0: no public address is approved, so the job polls (`docs/live-sync.md`) |
 | `--poll-seconds <n>` | how often each calendar is read when no notification came |
 
 It replaced the 15-minute `<label-prefix>.import` job. Unload that job once this one is
