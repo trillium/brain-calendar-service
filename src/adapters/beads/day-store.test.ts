@@ -50,7 +50,47 @@ describe("the day store adapter", () => {
       'gcal.w.a={"t":"a=b"}',
       "--unset-metadata",
       "gcal.w.old",
+      "--actor",
+      "brain-calendar-service",
     ]);
+  });
+
+  it("reads many day beads in one list call, dropping anything that is not a day bead", async () => {
+    const rows = [
+      { id: "day-2026-12-01", updated_at: "2026-12-01T00:00:00Z", metadata: { "cal.x": "{}" } },
+      { id: "month-2026-12", metadata: {} },
+    ];
+    const { run, calls } = fake(0, JSON.stringify(rows));
+    const store = createBeadsDayStore(run);
+    expect(await store.many(["day-2026-12-01", "day-2026-12-02"])).toEqual([
+      { id: "day-2026-12-01", updatedAt: "2026-12-01T00:00:00Z", metadata: { "cal.x": "{}" } },
+    ]);
+    expect(calls[0]).toEqual([
+      "list",
+      "--json",
+      "-n",
+      "0",
+      "--all",
+      "--id",
+      "day-2026-12-01,day-2026-12-02",
+    ]);
+    await store.updatedAfter("2026-12-01T00:00:00Z");
+    expect(calls[1]).toEqual([
+      "list",
+      "--json",
+      "-n",
+      "0",
+      "--all",
+      "--updated-after",
+      "2026-12-01T00:00:00Z",
+    ]);
+    await store.updatedAfter(undefined);
+    expect(calls[2]).toEqual(["list", "--json", "-n", "0", "--all"]);
+  });
+
+  it("fails a list it cannot read rather than reporting no changes", async () => {
+    const { run } = fake(78, "", "beads: missing shared store host config");
+    await expect(createBeadsDayStore(run).updatedAfter(undefined)).rejects.toThrow(DayStoreError);
   });
 
   it("refuses anything that is not a day bead id", async () => {

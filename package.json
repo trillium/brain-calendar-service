@@ -27,6 +27,7 @@
     "sync:measure": "tsx scripts/sync-measure.mts",
     "calendar:register": "tsx scripts/calendar-register.mts",
     "calendar:import": "tsx scripts/calendar-import.mts",
+    "calendar:live": "tsx scripts/calendar-live.mts",
     "sync:once": "tsx scripts/sync-once.mts",
     "sync:verify-plan": "tsx scripts/sync-verify-plan.mts",
     "mcp:smoke": "tsx scripts/mcp-smoke.mts",

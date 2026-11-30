@@ -12,6 +12,7 @@ tool surface and a push/pull sync round. What stands between this and a live ser
 - Guardrail review folded into the plan: `brain-ujyse`
 - Run it yourself, and what it does not yet do: `docs/running-by-hand.md`
 - Google calendars into brain day beads, and the write allowlist: `docs/calendar-import.md`
+- The always-on two-way sync between day beads and Google: `docs/live-sync.md`
 
 ## Read this first
 

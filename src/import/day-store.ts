@@ -14,3 +14,18 @@ export interface DayStore {
     unset: readonly string[],
   ): Promise<void>;
 }
+
+export interface DayBead {
+  readonly id: string;
+  /** RFC 3339, as brain stamps it (whole seconds). */
+  readonly updatedAt: string;
+  readonly metadata: Readonly<Record<string, string>>;
+}
+
+/** Reading many day beads at once: what the live sync watches brain through. */
+export interface DayBeadFeed {
+  /** The beads that exist among these ids. */
+  many(dayIds: readonly string[]): Promise<readonly DayBead[]>;
+  /** Every day bead updated after the instant; every day bead when it is undefined. */
+  updatedAfter(instant: string | undefined): Promise<readonly DayBead[]>;
+}

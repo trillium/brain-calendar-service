@@ -5,13 +5,16 @@
 //
 //   pnpm run launchd:gen --out ~/brain-calendar-launchd --account me@example.com \
 //     --token-file ~/.config/brain-calendar/mcp-token --calendar 1 [--live] \
-//     [--import-sources ~/.config/brain-calendar/import-sources.json --import-interval 900]
+//     [--import-sources ~/.config/brain-calendar/import-sources.json
+//      --allowlist ~/.config/brain-calendar/write-allowlist.json
+//      --push-url https://host/path --listen-host 100.x.y.z --listen-port 8867 --poll-seconds 15]
 //
 // Without --live the sync jobs run `sync:once --dry-run`: they read the calendar and
 // write nothing. --live is the switch that lets a job write to a calendar, and only
-// to one on the write allowlist. --import-sources adds the read-only Google-to-brain
-// import job (docs/calendar-import.md); it has no live switch because it never writes
-// to Google.
+// to one on the write allowlist. --import-sources adds the always-on two-way sync job
+// (`calendar:live`, docs/live-sync.md), kept alive by launchd; it writes to Google only
+// for the calendar on the write allowlist. --push-url turns on Google push
+// notifications; without it the job polls each calendar.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -50,11 +53,17 @@ const config: HostConfig = {
   syncIntervalSeconds: Number(one("interval", "300")),
   live: has("live"),
   ...(all("import-sources").length > 0
+    ? { importSourcesFile: resolve(one("import-sources")) }
+    : {}),
+  ...(all("allowlist").length > 0 ? { writeAllowlistFile: resolve(one("allowlist")) } : {}),
+  ...(all("push-url").length > 0
     ? {
-        importSourcesFile: resolve(one("import-sources")),
-        importIntervalSeconds: Number(one("import-interval", "900")),
+        pushUrl: one("push-url"),
+        listenHost: one("listen-host", "127.0.0.1"),
+        listenPort: Number(one("listen-port", "8867")),
       }
     : {}),
+  ...(all("poll-seconds").length > 0 ? { pollSeconds: Number(one("poll-seconds")) } : {}),
 };
 
 const out = resolve(one("out"));

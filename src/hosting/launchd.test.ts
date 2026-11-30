@@ -132,38 +132,71 @@ describe.skipIf(process.platform !== "darwin")("plutil", () => {
   });
 });
 
-describe("the import job", () => {
-  const withImport: HostConfig = {
+describe("the live sync job", () => {
+  const withLive: HostConfig = {
     ...base,
     importSourcesFile: "/srv/secrets/import-sources.json",
-    importIntervalSeconds: 900,
+    writeAllowlistFile: "/srv/secrets/write-allowlist.json",
   };
 
-  it("exists only when a sources file is given", () => {
-    expect(buildJobs(base).some((j) => j.label.endsWith(".import"))).toBe(false);
-    expect(buildJobs(withImport).map((j) => j.label)).toContain("com.example.bcs.import");
+  it("exists only when a sources file is given, and replaces the interval import", () => {
+    expect(buildJobs(base).some((j) => j.label.endsWith(".live"))).toBe(false);
+    const labels = buildJobs(withLive).map((j) => j.label);
+    expect(labels).toContain("com.example.bcs.live");
+    expect(labels.some((l) => l.endsWith(".import"))).toBe(false);
   });
 
-  it("runs calendar:import on its interval, after sourcing gog's env file", () => {
-    const plist = job(withImport, ".import").plist;
-    expect(plist).toContain("<string>calendar:import</string>");
+  it("runs calendar:live kept alive, after sourcing gog's env file", () => {
+    const plist = job(withLive, ".live").plist;
+    expect(plist).toContain("<string>calendar:live</string>");
     expect(plist).toContain("<string>/srv/secrets/import-sources.json</string>");
+    expect(plist).toContain("<string>/srv/secrets/write-allowlist.json</string>");
     expect(plist).toContain("<string>/srv/secrets/gog-env</string>");
-    expect(plist).toContain("<key>StartInterval</key><integer>900</integer>");
-    expect(plist).not.toContain("<key>KeepAlive</key>");
+    expect(plist).toContain("<key>KeepAlive</key><true/>");
+    expect(plist).not.toContain("StartInterval");
+    expect(plist).not.toContain("--push-url");
   });
 
-  it("is never given a write switch, even on a live host", () => {
-    const plist = job({ ...withImport, live: true }, ".import").plist;
-    for (const flag of ["--live", "--allowlist", "sync:once", "MCP_AUTH_TOKEN_FILE"]) {
+  it("passes the push address and listener only when one is given", () => {
+    const plist = job(
+      {
+        ...withLive,
+        pushUrl: "https://edge.example/hook",
+        listenHost: "100.1.2.3",
+        listenPort: 9000,
+      },
+      ".live",
+    ).plist;
+    for (const v of ["--push-url", "https://edge.example/hook", "100.1.2.3", "9000"]) {
+      expect(plist).toContain(`<string>${v}</string>`);
+    }
+  });
+
+  it("carries no secret and no delete switch", () => {
+    const plist = job({ ...withLive, live: true }, ".live").plist;
+    for (const flag of ["MCP_AUTH_TOKEN_FILE", "GOG_KEYRING_PASSWORD", "deletes", "sync:once"]) {
       expect(plist).not.toContain(flag);
     }
   });
 
-  it("rejects a relative sources path and a too-short interval", () => {
-    expect(() => buildJobs({ ...withImport, importSourcesFile: "sources.json" })).toThrow(
+  it("rejects relative paths, a plain-http push address and a too-short poll", () => {
+    expect(() => buildJobs({ ...withLive, importSourcesFile: "sources.json" })).toThrow(
       HostConfigError,
     );
-    expect(() => buildJobs({ ...withImport, importIntervalSeconds: 10 })).toThrow(HostConfigError);
+    expect(() => buildJobs({ ...withLive, writeAllowlistFile: "allow.json" })).toThrow(
+      HostConfigError,
+    );
+    expect(() => buildJobs({ ...withLive, pushUrl: "http://edge.example/hook" })).toThrow(
+      HostConfigError,
+    );
+    expect(() => buildJobs({ ...withLive, pollSeconds: 1 })).toThrow(HostConfigError);
+  });
+
+  it("passes plutil -lint", () => {
+    if (process.platform !== "darwin") return;
+    const dir = mkdtempSync(join(tmpdir(), "bcs-live-"));
+    const file = join(dir, "live.plist");
+    writeFileSync(file, job({ ...withLive, pushUrl: "https://e.example/h" }, ".live").plist);
+    expect(execFileSync("plutil", ["-lint", file], { encoding: "utf8" })).toContain("OK");
   });
 });

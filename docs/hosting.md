@@ -108,19 +108,30 @@ regenerate with `--live`, replace the plist, and `launchctl bootout` then `boots
 job. A live job for a calendar that is not on the allowlist writes nothing: its first push
 is refused with a policy failure. Run the soak run first.
 
-## The Google-to-brain import job
+## The live two-way sync job
 
-`--import-sources <file>` (and optionally `--import-interval`, default 900, minimum 60)
-adds `<label-prefix>.import`: every interval it sources gog's env file and runs
-`calendar:import --sources <file>`, which reads the listed Google calendars with
-`--readonly` and writes brain day beads. It needs no Dolt, no MCP job and no token, so it
-can be installed on its own; `--bin-dir` must include the directory holding the brain
-`day` wrapper as well as node, pnpm and gog. See `docs/calendar-import.md`.
+`--import-sources <file>` adds `<label-prefix>.live`. launchd keeps it alive. It sources
+gog's env file and runs `calendar:live --sources <file>`, the two-way sync described in
+`docs/live-sync.md`.
+
+It needs no Dolt, no MCP job and no token, so it can be installed on its own.
+`--bin-dir` must include the directory holding the brain store wrappers (`day`, `month`,
+`quarter`, `year`) as well as node, pnpm and gog.
+
+| Flag | What it does |
+|---|---|
+| `--allowlist <file>` | the write allowlist it pushes under |
+| `--push-url <https url>` | turns on Google push notifications; also takes `--listen-host <ip>` and `--listen-port <port>` (8867) for the receiver |
+| `--poll-seconds <n>` | how often each calendar is read when no notification came |
+
+It replaced the 15-minute `<label-prefix>.import` job. Unload that job once this one is
+running.
 
 ```sh
-cp ~/brain-calendar-launchd/com.brain-calendar.import.plist ~/Library/LaunchAgents/
-launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.brain-calendar.import.plist
-tail ~/Library/Logs/brain-calendar/import.out.log
+cp ~/brain-calendar-launchd/com.brain-calendar.live.plist ~/Library/LaunchAgents/
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.brain-calendar.live.plist
+tail ~/Library/Logs/brain-calendar/live.out.log
+launchctl bootout "gui/$(id -u)/com.brain-calendar.import"   # the old interval import
 ```
 
 ## Operate

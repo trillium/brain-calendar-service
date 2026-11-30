@@ -1,7 +1,7 @@
 #!/usr/bin/env tsx
 // calendar:import - the read-only Google-to-brain import, one run.
 //
-//   pnpm run calendar:import [--sources <file>] [--dry-run] [--json] [--day-cli <bin>]
+//   pnpm run calendar:import [--sources <file>] [--dry-run] [--json] [--day-cli <bin>] [--provision]
 //
 // Reads every calendar in the sources file through gog with --readonly, and writes
 // each event onto its brain day bead (`day-YYYY-MM-DD`, through the `day` store
@@ -10,11 +10,17 @@
 // defaults to ~/.config/brain-calendar/import-sources.json; gog's keyring variables
 // must be in the environment (source ~/.config/gog/env first). Exits 1 when a
 // source could not be read, a day could not be written, or an event's day has no bead.
+// --provision first creates any missing day bead in the window (with its month,
+// quarter and year), so a window that crosses into a new year does not break. The
+// always-on calendar:live does this on its own.
 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createBeadsDayStore, execCli } from "../src/adapters/beads/day-store.ts";
+import { createBeadsPeriodStore } from "../src/adapters/beads/period-store.ts";
 import { createGogReader } from "../src/adapters/gog/reader.ts";
+import { importWindow } from "../src/import/entries.ts";
+import { provisionDays } from "../src/import/provision.ts";
 import { type ImportReport, runImport } from "../src/import/run.ts";
 import { loadSources } from "../src/import/sources.ts";
 
@@ -58,6 +64,15 @@ const describe = (report: ImportReport): string[] => {
 };
 
 const config = loadSources(sourcesPath);
+if (flag("provision")) {
+  const now = new Date();
+  const { days } = importWindow(now, config.timeZone, config.daysAhead);
+  const store = createBeadsPeriodStore((kind) => execCli(kind === "day" ? dayCli : kind));
+  const created = await provisionDays(store, days, flag("dry-run"));
+  console.log(
+    `calendar:import provision ${flag("dry-run") ? "would create" : "created"}: ${created.join(" ") || "nothing"}`,
+  );
+}
 const report = await runImport({
   config,
   readerFor: (account) => createGogReader({ account }),

@@ -12,7 +12,8 @@
 //   dolt    the service's own Dolt server, restarted if it dies
 //   mcp     the bearer-protected HTTP MCP entry, restarted if it dies
 //   sync    one job per calendar, run on an interval (not kept alive)
-//   import  the read-only Google-to-brain import, on an interval, when a sources file is given
+//   live    the always-on two-way calendar sync (calendar:live), restarted if it
+//           dies, when a sources file is given; it replaces the interval import
 //
 // Secrets never appear in a plist. The MCP token is a file path; gog's keyring
 // variables are sourced from a file at run time. A plist is readable by anyone
@@ -45,9 +46,16 @@ export interface HostConfig {
   readonly syncIntervalSeconds: number;
   /** Sync jobs only READ and plan unless this is true. */
   readonly live: boolean;
-  /** Absolute path of the import sources file; no import job without one. */
+  /** Absolute path of the import sources file; no live sync job without one. */
   readonly importSourcesFile?: string;
-  readonly importIntervalSeconds?: number;
+  /** Absolute path of the write allowlist the live sync pushes under. */
+  readonly writeAllowlistFile?: string;
+  /** Public https address Google posts change notifications to; polling without one. */
+  readonly pushUrl?: string;
+  readonly listenHost?: string;
+  readonly listenPort?: number;
+  /** How often each calendar is read when no notification came. */
+  readonly pollSeconds?: number;
 }
 
 interface Job {
@@ -64,7 +72,7 @@ export class HostConfigError extends Error {
 }
 
 const MIN_INTERVAL_SECONDS = 60;
-const DEFAULT_IMPORT_INTERVAL = 900;
+const MIN_POLL_SECONDS = 5;
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
 const CALENDAR_ID = /^(cal-)?[1-9][0-9]{0,17}$/;
 
@@ -93,9 +101,19 @@ const validateHostConfig = (c: HostConfig): void => {
     if (!CALENDAR_ID.test(id)) throw new HostConfigError(`bad calendar id: ${id}`);
   }
   if (c.doltPort === c.mcpPort) throw new HostConfigError("doltPort and mcpPort must differ");
+  validateLive(c);
+};
+
+const validateLive = (c: HostConfig): void => {
   if (c.importSourcesFile !== undefined) requireAbsolute("importSourcesFile", c.importSourcesFile);
-  if ((c.importIntervalSeconds ?? DEFAULT_IMPORT_INTERVAL) < MIN_INTERVAL_SECONDS) {
-    throw new HostConfigError(`importIntervalSeconds must be at least ${MIN_INTERVAL_SECONDS}`);
+  if (c.writeAllowlistFile !== undefined) {
+    requireAbsolute("writeAllowlistFile", c.writeAllowlistFile);
+  }
+  if (c.pushUrl !== undefined && !/^https:\/\/[^/]+\/./.test(c.pushUrl)) {
+    throw new HostConfigError(`pushUrl must be an https address with a path: ${c.pushUrl}`);
+  }
+  if ((c.pollSeconds ?? MIN_POLL_SECONDS) < MIN_POLL_SECONDS) {
+    throw new HostConfigError(`pollSeconds must be at least ${MIN_POLL_SECONDS}`);
   }
 };
 
@@ -187,27 +205,33 @@ const syncJob = (c: HostConfig, calendar: string): Job => {
   };
 };
 
-// The import reads Google through gog with --readonly and writes brain day beads
-// through the `day` store CLI, so binDirs must hold gog and the day wrapper. It
-// takes no write flag of any kind: there is no live switch for it to be given.
-const importJob = (c: HostConfig, sourcesFile: string): Job => {
-  const label = `${c.labelPrefix}.import`;
+// The live sync reads Google through gog and reads and writes brain day beads
+// through the date-keyed store CLIs (`day`, `month`, `quarter`, `year`), so binDirs
+// must hold gog and those wrappers. Its only Google writes go to the one calendar
+// on the write allowlist; the allowlist is a host file, never a flag here.
+const liveFlags = (c: HostConfig): string[] => [
+  ...(c.writeAllowlistFile === undefined ? [] : ["--allowlist", c.writeAllowlistFile]),
+  ...(c.pushUrl === undefined
+    ? []
+    : [
+        ...["--push-url", c.pushUrl, "--listen-host", c.listenHost ?? "127.0.0.1"],
+        ...["--listen-port", String(c.listenPort ?? 8867)],
+      ]),
+  ...(c.pollSeconds === undefined ? [] : ["--poll-seconds", String(c.pollSeconds)]),
+];
+
+const liveJob = (c: HostConfig, sourcesFile: string): Job => {
+  const label = `${c.labelPrefix}.live`;
+  const live = ["pnpm", "run", "--silent", "calendar:live", "--sources", sourcesFile];
   return {
     label,
     fileName: `${label}.plist`,
     plist: renderPlist({
       label,
-      args: [
-        "/bin/bash",
-        "-c",
-        SOURCE_THEN_EXEC,
-        "bash",
-        c.gogEnvFile,
-        ...["pnpm", "run", "--silent", "calendar:import", "--sources", sourcesFile],
-      ],
+      args: ["/bin/bash", "-c", SOURCE_THEN_EXEC, "bash", c.gogEnvFile, ...live, ...liveFlags(c)],
       env: { PATH: jobPath(c) },
-      ...common(c, "import"),
-      schedule: c.importIntervalSeconds ?? DEFAULT_IMPORT_INTERVAL,
+      ...common(c, "live"),
+      schedule: "keepAlive",
     }),
   };
 };
@@ -218,8 +242,6 @@ export const buildJobs = (config: HostConfig): Job[] => {
     doltJob(config),
     mcpJob(config),
     ...config.calendars.map((calendar) => syncJob(config, calendar)),
-    ...(config.importSourcesFile === undefined
-      ? []
-      : [importJob(config, config.importSourcesFile)]),
+    ...(config.importSourcesFile === undefined ? [] : [liveJob(config, config.importSourcesFile)]),
   ];
 };

@@ -23,6 +23,11 @@ const SourceSchema = z
       .min(1)
       .refine((id) => !HOLIDAY_CALENDAR.test(id), "holiday calendars are not imported"),
     mode: z.enum(["events", "freebusy"]),
+    /**
+     * The two-way calendar: entries authored in brain are pushed to it by the live
+     * sync (src/live). Writing still needs the calendar on the write allowlist.
+     */
+    push: z.boolean().optional(),
   })
   .strict();
 
@@ -37,6 +42,14 @@ const SourcesSchema = z
   .refine(
     (file) => new Set(file.sources.map((s) => s.alias)).size === file.sources.length,
     "every source needs its own alias",
+  )
+  .refine(
+    (file) => file.sources.filter((s) => s.push === true).length <= 1,
+    "at most one source can be the push (two-way) calendar",
+  )
+  .refine(
+    (file) => file.sources.every((s) => s.push !== true || s.mode === "events"),
+    "the push calendar must be read in events mode",
   );
 
 export type ImportSource = z.infer<typeof SourceSchema>;

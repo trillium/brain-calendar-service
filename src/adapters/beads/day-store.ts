@@ -6,7 +6,10 @@
 // the day as missing; any other failure is thrown.
 
 import { execFile } from "node:child_process";
-import type { DayStore } from "../../import/day-store.js";
+import type { DayBead, DayBeadFeed, DayStore } from "../../import/day-store.js";
+
+/** Every write the service makes to brain is attributed to it in brain's audit trail. */
+export const SERVICE_ACTOR = "brain-calendar-service";
 
 interface RunResult {
   readonly code: number;
@@ -44,13 +47,30 @@ export class DayStoreError extends Error {
 const asText = (value: unknown): string =>
   typeof value === "string" ? value : JSON.stringify(value);
 
-const metadataOf = (stdout: string): Record<string, string> => {
-  const parsed: unknown = JSON.parse(stdout);
-  const bead = (Array.isArray(parsed) ? parsed[0] : parsed) as { metadata?: unknown } | undefined;
-  const raw = bead?.metadata;
+const metadataFrom = (raw: unknown): Record<string, string> => {
   if (raw === undefined || raw === null) return {};
   if (typeof raw !== "object") throw new DayStoreError("day bead metadata is not an object");
   return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, asText(v)]));
+};
+
+const metadataOf = (stdout: string): Record<string, string> => {
+  const parsed: unknown = JSON.parse(stdout);
+  const bead = (Array.isArray(parsed) ? parsed[0] : parsed) as { metadata?: unknown } | undefined;
+  return metadataFrom(bead?.metadata);
+};
+
+/** Day beads from a `list --json` answer; rows that are not day beads are dropped. */
+const beadsOf = (stdout: string): DayBead[] => {
+  const parsed: unknown = JSON.parse(stdout);
+  if (!Array.isArray(parsed)) throw new DayStoreError("day list did not return an array");
+  return parsed
+    .map((row) => row as { id?: unknown; updated_at?: unknown; metadata?: unknown })
+    .filter((row) => typeof row.id === "string" && DAY_ID.test(row.id))
+    .map((row) => ({
+      id: String(row.id),
+      updatedAt: String(row.updated_at ?? ""),
+      metadata: metadataFrom(row.metadata),
+    }));
 };
 
 const isNotFound = (result: RunResult): boolean =>
@@ -61,7 +81,24 @@ const checkId = (dayId: string): string => {
   return dayId;
 };
 
-export const createBeadsDayStore = (run: CliRunner): DayStore => ({
+const list = async (run: CliRunner, filter: readonly string[]): Promise<DayBead[]> => {
+  const result = await run(["list", "--json", "-n", "0", "--all", ...filter]);
+  if (result.code !== 0) {
+    throw new DayStoreError(`day list failed (${result.code}): ${result.stderr.trim()}`);
+  }
+  try {
+    return beadsOf(result.stdout);
+  } catch (error) {
+    throw new DayStoreError(`day list: unreadable output (${String(error)})`);
+  }
+};
+
+export const createBeadsDayStore = (run: CliRunner): DayStore & DayBeadFeed => ({
+  async many(dayIds) {
+    if (dayIds.length === 0) return [];
+    return list(run, ["--id", dayIds.map(checkId).join(",")]);
+  },
+  updatedAfter: (instant) => list(run, instant === undefined ? [] : ["--updated-after", instant]),
   async read(dayId) {
     const result = await run(["show", checkId(dayId), "--json"]);
     if (isNotFound(result)) return null;
@@ -80,6 +117,8 @@ export const createBeadsDayStore = (run: CliRunner): DayStore => ({
       checkId(dayId),
       ...Object.entries(set).flatMap(([k, v]) => ["--set-metadata", `${k}=${v}`]),
       ...unset.flatMap((k) => ["--unset-metadata", k]),
+      "--actor",
+      SERVICE_ACTOR,
     ];
     const result = await run(args);
     if (result.code !== 0) {

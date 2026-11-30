@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto";
 import type { BusyBlock } from "../adapters/gog/reader.js";
 import type { ProviderEvent } from "../adapters/provider.js";
+import { isBrainOrigin } from "./origin.js";
 
 /** Every key this import writes starts with this; no other key is ever touched. */
 export const KEY_PREFIX = "gcal.";
@@ -113,6 +114,11 @@ const onDays = (
   return datesBetween(first, last).map((day) => ({ day, key, value }));
 };
 
+/**
+ * The entries a set of events puts on day beads. A cancelled event puts none, and
+ * neither does an event the service pushed from a brain entry (origin.ts): its brain
+ * entry is already that event, so importing it would show it twice.
+ */
 export const eventEntries = (
   alias: string,
   events: readonly ProviderEvent[],
@@ -120,7 +126,7 @@ export const eventEntries = (
   timeZone: string,
 ): DayEntry[] => {
   return events
-    .filter((event) => event.status !== "cancelled")
+    .filter((event) => event.status !== "cancelled" && !isBrainOrigin(event))
     .flatMap((event) => {
       const allDay = event.start?.dateTime === undefined;
       const value = JSON.stringify({
