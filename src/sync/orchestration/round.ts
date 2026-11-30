@@ -9,11 +9,16 @@
 //
 // If the provider cannot be read, step 3 is told so and applies nothing: pushing
 // to a calendar whose current state is unknown is how duplicates are made.
+//
+// The push half runs under the policy the write allowlist gives this calendar. A
+// registered calendar that is not allowlisted gets an empty policy, so a round
+// that would push to it fails with a typed policy failure and writes nothing.
 
 import type { Connection } from "mysql2/promise";
 import type { RegisteredCalendar } from "../../adapters/dolt/calendar-registry.js";
 import type { CalendarProvider } from "../../adapters/provider.js";
-import { type ApplyResult, applyPlan, pushPolicy } from "./apply.js";
+import { type WriteAllowlist, writePolicy } from "../loop/allowlist.js";
+import { type ApplyResult, applyPlan } from "./apply.js";
 import { StepFailure } from "./apply-steps.js";
 import { buildSyncPlan, SOURCE_DATABASE, type SyncPlan } from "./plan.js";
 import { observePull } from "./pull-observe.js";
@@ -25,6 +30,8 @@ interface RoundInput {
   readonly provider: CalendarProvider | null;
   readonly calendar: { readonly id: number; readonly registered: RegisteredCalendar | null };
   readonly dryRun: boolean;
+  /** Which remote calendars a live round may write to. */
+  readonly allowlist: WriteAllowlist;
   readonly providerCalls: () => readonly { method: string }[];
 }
 
@@ -81,7 +88,11 @@ export const runRound = async (input: RoundInput): Promise<RoundOutcome> => {
     conn,
     provider,
     plan,
-    policy: pushPolicy(calendar.registered.provider, calendar.registered.remoteCalendarId),
+    policy: writePolicy(
+      input.allowlist,
+      calendar.registered.provider,
+      calendar.registered.remoteCalendarId,
+    ),
     calendar: { id: calendar.id, remoteCalendarId: calendar.registered.remoteCalendarId },
     sourceDatabase: SOURCE_DATABASE,
     readFailure: failure,

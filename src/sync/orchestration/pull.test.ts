@@ -19,6 +19,7 @@ import { execRunner, recordingRunner } from "../../adapters/gog/runner.js";
 import type { CalendarProvider } from "../../adapters/provider.js";
 import type { Store } from "../../mcp/store.js";
 import { createTestDatabase, type TestDatabase } from "../../mcp/test-db.js";
+import { DENY_ALL, type WriteAllowlist } from "../loop/allowlist.js";
 import { type ApplyResult, applyPlan, pushPolicy } from "./apply.js";
 import { buildSyncPlan, SOURCE_DATABASE } from "./plan.js";
 import { observePull } from "./pull-observe.js";
@@ -115,12 +116,26 @@ const failingOn = (fragment: string): Connection =>
     },
   });
 
-const round = (over: { conn?: Connection; provider?: CalendarProvider; dryRun?: boolean } = {}) =>
+const ALLOW_THROWAWAY: WriteAllowlist = {
+  provider: "google",
+  calendars: [THROWAWAY],
+  deletes: false,
+};
+
+const round = (
+  over: {
+    conn?: Connection;
+    provider?: CalendarProvider;
+    dryRun?: boolean;
+    allowlist?: WriteAllowlist;
+  } = {},
+) =>
   runRound({
     conn: over.conn ?? conn,
     provider: over.provider ?? provider(),
     calendar: { id: throwaway.id, registered: throwaway },
     dryRun: over.dryRun ?? false,
+    allowlist: over.allowlist ?? ALLOW_THROWAWAY,
     providerCalls: () => [],
   });
 
@@ -588,6 +603,7 @@ describe("a dry-run reads the provider and writes nothing", () => {
       provider: createGogProvider({ account: "t@example.invalid", runner: recorder.runner }),
       calendar: { id: throwaway.id, registered: throwaway },
       dryRun: true,
+      allowlist: ALLOW_THROWAWAY,
       providerCalls: () => recorder.calls,
     });
     expect(dry.applied).toBeNull();
@@ -603,5 +619,49 @@ describe("a dry-run reads the provider and writes nothing", () => {
     await pushedThenEdited();
     process.env.FAKE_GOG_FAIL = "1";
     await expect(round({ dryRun: true })).rejects.toThrow(/no stored token/);
+  });
+});
+
+describe("the write allowlist", () => {
+  it("refuses every push to a registered calendar that is not allowlisted", async () => {
+    await store.addPeriods([day(1, "standup")]);
+    const before = await cursor();
+    const outcome = await round({ allowlist: { ...ALLOW_THROWAWAY, calendars: [MASSAGE] } });
+    expect(outcome.plan.push).toHaveLength(1);
+    expect(failedOf(applied(outcome))).toMatchObject({ kind: "policy", created: 0 });
+    expect(failedOf(applied(outcome)).message).toMatch(/not in the SyncPolicy allowlist/);
+    expect(remoteEvents()).toHaveLength(0);
+    expect(argvLog().some((argv) => argv.includes("create"))).toBe(false);
+    expect(await cursor()).toBe(before);
+  });
+
+  it("refuses with no allowlist at all", async () => {
+    await store.addPeriods([day(1, "standup")]);
+    const outcome = await round({ allowlist: DENY_ALL });
+    expect(failedOf(applied(outcome))).toMatchObject({ kind: "policy" });
+    expect(remoteEvents()).toHaveLength(0);
+  });
+});
+
+describe("a pushed period removed on both sides", () => {
+  it("is not a pending delete, so the next round completes", async () => {
+    await store.addPeriods([day(1, "standup")]);
+    expect(applied(await round())).toMatchObject({ state: "ok", created: 1 });
+    deleteRemotely(String((await binding()).external_uid));
+    await conn.query("DELETE FROM calendar_binding");
+    await conn.query("DELETE FROM calendar_period");
+    await conn.query("CALL DOLT_COMMIT('-A', '-m', 'forget the test period')");
+
+    expect(applied(await round())).toMatchObject({ state: "ok", created: 0, skipped: [] });
+    expect(remoteEvents()).toHaveLength(0);
+  });
+
+  it("still holds the cursor when only the local period was deleted", async () => {
+    await store.addPeriods([day(1, "standup")]);
+    await round();
+    await conn.query("DELETE FROM calendar_period");
+    await conn.query("CALL DOLT_COMMIT('-A', '-m', 'drop the period, keep the binding')");
+    expect(applied(await round())).toMatchObject({ state: "incomplete" });
+    expect(remoteEvents()).toHaveLength(1);
   });
 });

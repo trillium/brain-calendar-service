@@ -101,9 +101,27 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.brain-calendar.syn
 ## Going live (writes to a calendar)
 
 Dry-run sync jobs only read and plan. Letting a job write to a calendar is the same
-decision as `docs/running-by-hand.md` step 6 and the SyncPolicy allowlist: only for a
-calendar the owner has named. When that is decided, regenerate with `--live`, replace the
-plist, and `launchctl bootout` then `bootstrap` the job. Run the soak run first.
+decision as `docs/running-by-hand.md` step 6 and the write allowlist: only for a
+calendar the owner has named. When that is decided, put its remote id in
+`~/.config/brain-calendar/write-allowlist.json` (format in `docs/calendar-import.md`),
+regenerate with `--live`, replace the plist, and `launchctl bootout` then `bootstrap` the
+job. A live job for a calendar that is not on the allowlist writes nothing: its first push
+is refused with a policy failure. Run the soak run first.
+
+## The Google-to-brain import job
+
+`--import-sources <file>` (and optionally `--import-interval`, default 900, minimum 60)
+adds `<label-prefix>.import`: every interval it sources gog's env file and runs
+`calendar:import --sources <file>`, which reads the listed Google calendars with
+`--readonly` and writes brain day beads. It needs no Dolt, no MCP job and no token, so it
+can be installed on its own; `--bin-dir` must include the directory holding the brain
+`day` wrapper as well as node, pnpm and gog. See `docs/calendar-import.md`.
+
+```sh
+cp ~/brain-calendar-launchd/com.brain-calendar.import.plist ~/Library/LaunchAgents/
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.brain-calendar.import.plist
+tail ~/Library/Logs/brain-calendar/import.out.log
+```
 
 ## Operate
 

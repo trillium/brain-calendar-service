@@ -127,10 +127,13 @@ export const applyOne = async (ctx: Context, push: PlanPush): Promise<Outcome | 
   const periodId = periodIdOf(push.beadId);
   if (periodId === null) return { beadId: push.beadId, reason: "not a calendar_period row" };
   const period = await viaStore(() => loadPeriod(ctx.conn, periodId));
+  const binding = await viaStore(() => findBinding(ctx.conn, push.beadId, ctx.calendar.id));
   if (period === null) {
+    // Gone locally and never bound here (or unbound by hand): the provider holds
+    // nothing of ours for it, so there is nothing to delete and nothing to hold.
+    if (binding === null) return "unchanged";
     return { beadId: push.beadId, reason: "period no longer exists; deletes are not applied" };
   }
-  const binding = await viaStore(() => findBinding(ctx.conn, push.beadId, ctx.calendar.id));
   if (binding === null) return create(ctx, push.beadId, period);
   if (binding.ownershipToken === null) {
     return { beadId: push.beadId, reason: "binding has no ownership token; not created here" };

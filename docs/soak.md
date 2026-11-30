@@ -71,6 +71,6 @@ gog -a "$GOG_ACCOUNT" calendar delete-calendar <id>          # the throwaway onl
 ## 6. A named calendar
 
 Only after the above, and only for a calendar the owner names: register it, add its
-`(calendar_id, operation)` pairs to the SyncPolicy allowlist, run rounds by hand, then
+remote calendar id to the write allowlist file (`docs/calendar-import.md`), run rounds by hand, then
 install interval jobs (`docs/hosting.md`). Interval jobs generated without `--live` are
 dry-runs and record no soak rounds; only live rounds do.
