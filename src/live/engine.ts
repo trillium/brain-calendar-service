@@ -103,8 +103,8 @@ export const createLiveEngine = (deps: EngineDeps) => {
       const read = reads.get(sourceKey(source.account, source.calendarId));
       const ok = report.sources.find((s) => s.alias === source.alias)?.state === "read";
       if (read === undefined || !ok) continue;
-      deps.tokens.set(source.alias, read.nextSyncToken);
       if (source.push === true) await resetMirror(source);
+      deps.tokens.set(source.alias, read.nextSyncToken);
     }
     return report;
   };

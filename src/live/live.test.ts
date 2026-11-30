@@ -50,9 +50,11 @@ let brain: FakeBrain;
 let counters: Counters;
 let engine: LiveEngine;
 let periods: ReturnType<typeof fakePeriods>;
+let tokens: Map<string, string>;
 
 const build = (writable = true, cfg = config) => {
   counters = zeroCounters();
+  tokens = new Map();
   periods = fakePeriods(brain, ["year-2026", "quarter-2026-q4", "month-2026-11", "month-2026-12"]);
   const policy = allow(
     "google",
@@ -72,7 +74,7 @@ const build = (writable = true, cfg = config) => {
     periods: periods.store,
     push: { provider: countingProvider(google.provider(), counters), policy },
     now: clock.now,
-    tokens: new Map(),
+    tokens,
   });
 };
 
@@ -349,6 +351,30 @@ describe("reconcile", () => {
       expect(settled.filter((s) => s.action === "create")).toEqual([]);
     }
     expect(google.writes).toEqual(inserts);
+  });
+
+  it("keeps the old token when the brain-origin read fails, so a lost create is still found", async () => {
+    build();
+    await engine.reconcile();
+    const before = tokens.get("brain");
+    google.put(BRAIN_CAL, {
+      id: "lost",
+      summary: "X",
+      start: { dateTime: "2026-12-01T15:00:00-08:00" },
+      end: { dateTime: "2026-12-01T16:00:00-08:00" },
+      privateProperties: { "bcs-origin": "brain", "bcs-entry": "x" },
+    });
+    brain.set("day-2026-12-01", "cal.x", X());
+    const reader = google.reader();
+    const brainOrigin = reader.brainOrigin;
+    reader.brainOrigin = async () => {
+      throw new Error("network");
+    };
+    await expect(engine.reconcile()).rejects.toThrow("network");
+    reader.brainOrigin = brainOrigin;
+    expect(tokens.get("brain")).toBe(before);
+    await pass();
+    expect(google.writes.filter((w) => w.startsWith("insert"))).toEqual([]);
   });
 
   const moveOut = (id: string) =>
