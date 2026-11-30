@@ -1,10 +1,11 @@
 # Always-on hosting (a launchd service on an always-on Mac)
 
 Design and runbook for keeping the service up on one Mac that stays on. Nothing here
-runs in the cloud, and nothing here has been installed on a real host: the plists are
-generated and linted (`plutil -lint`), the wrapper that sources gog's env file was run,
-and the install steps below are **not yet executed**. See `docs/live-punch-list.md`
-for what is verified and what still needs the owner.
+runs in the cloud. Of these jobs, only the live sync job (`com.brain-calendar.live`, see
+below) is installed on a real host. The Dolt, MCP and `sync:once` plists are generated
+and linted (`plutil -lint`), and the wrapper that sources gog's env file was run, but
+their install steps below are **not yet executed**. See `docs/live-punch-list.md` for what
+is verified and what still needs the owner.
 
 ## Shape
 
