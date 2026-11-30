@@ -1,10 +1,11 @@
 # Always-on hosting (a launchd service on an always-on Mac)
 
 Design and runbook for keeping the service up on one Mac that stays on. Nothing here
-runs in the cloud, and nothing here has been installed on a real host: the plists are
-generated and linted (`plutil -lint`), the wrapper that sources gog's env file was run,
-and the install steps below are **not yet executed**. See `docs/live-punch-list.md`
-for what is verified and what still needs the owner.
+runs in the cloud. Of these jobs, only the live sync job (`com.brain-calendar.live`, see
+below) is installed on a real host. The Dolt, MCP and `sync:once` plists are generated
+and linted (`plutil -lint`), and the wrapper that sources gog's env file was run, but
+their install steps below are **not yet executed**. See `docs/live-punch-list.md` for what
+is verified and what still needs the owner.
 
 ## Shape
 
@@ -108,19 +109,32 @@ regenerate with `--live`, replace the plist, and `launchctl bootout` then `boots
 job. A live job for a calendar that is not on the allowlist writes nothing: its first push
 is refused with a policy failure. Run the soak run first.
 
-## The Google-to-brain import job
+## The live two-way sync job
 
-`--import-sources <file>` (and optionally `--import-interval`, default 900, minimum 60)
-adds `<label-prefix>.import`: every interval it sources gog's env file and runs
-`calendar:import --sources <file>`, which reads the listed Google calendars with
-`--readonly` and writes brain day beads. It needs no Dolt, no MCP job and no token, so it
-can be installed on its own; `--bin-dir` must include the directory holding the brain
-`day` wrapper as well as node, pnpm and gog. See `docs/calendar-import.md`.
+`--import-sources <file>` adds `<label-prefix>.live`. launchd keeps it alive. It sources
+gog's env file and runs `calendar:live --sources <file>`, the two-way sync described in
+`docs/live-sync.md`.
+
+It needs no Dolt, no MCP job and no token, so it can be installed on its own.
+`--bin-dir` must include the directory holding the brain store wrappers (`day`, `month`,
+`quarter`, `year`) as well as node, pnpm and gog.
+
+| Flag | What it does |
+|---|---|
+| `--allowlist <file>` | the write allowlist it pushes under |
+| `--poll-seconds <n>` | how often each calendar is read by its sync token (default 15) |
+
+The job polls each calendar by its sync token. It needs no public address and no
+Funnel, opens no port, and does not use Google push notifications (`docs/live-sync.md`).
+
+It replaced the 15-minute `<label-prefix>.import` job. Unload that job once this one is
+running.
 
 ```sh
-cp ~/brain-calendar-launchd/com.brain-calendar.import.plist ~/Library/LaunchAgents/
-launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.brain-calendar.import.plist
-tail ~/Library/Logs/brain-calendar/import.out.log
+cp ~/brain-calendar-launchd/com.brain-calendar.live.plist ~/Library/LaunchAgents/
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.brain-calendar.live.plist
+tail ~/Library/Logs/brain-calendar/live.out.log
+launchctl bootout "gui/$(id -u)/com.brain-calendar.import"   # the old interval import
 ```
 
 ## Operate

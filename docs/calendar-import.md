@@ -4,8 +4,11 @@ Two directions, held to different rules.
 
 | Direction | What | Rule |
 |---|---|---|
-| Google to brain | `pnpm run calendar:import`, on a launchd interval | read only on Google, every source |
-| brain to Google | `pnpm run sync:once --calendar <id>` (live) | only a calendar on the write allowlist, never a delete |
+| Google to brain | `pnpm run calendar:live`, always on (`docs/live-sync.md`); `calendar:import` by hand | read only on Google, every source |
+| brain to Google | `calendar:live` for `cal.*` entries on day beads; `sync:once --calendar <id>` for the Dolt planning store | only a calendar on the write allowlist, never a delete |
+
+The always-on path is `docs/live-sync.md`. This page covers the full import that it runs
+as its safety net, the sources file, and the write allowlist.
 
 ```mermaid
 flowchart LR
@@ -43,7 +46,10 @@ bead in the window to exactly what the calendars hold:
 - **Only its own keys.** It sets and removes keys under `gcal.` and nothing else on a bead.
 - **No silent loss.** A source that cannot be read keeps the entries it already had and
   the run exits 1. A day with no bead is reported as `missing`, never created, and the run
-  exits 1 if that day had events to write. Day beads are provisioned separately.
+  exits 1 if that day had events to write. `calendar:live` provisions every missing day
+  bead in the window (with its month, quarter and year beads) on each reconcile.
+- **Brain's own events stay out.** An event the live sync pushed from a brain entry
+  (`bcs-origin=brain`, `docs/live-sync.md`) is not imported as a `gcal.*` copy.
 - **Window.** Today through today + `daysAhead`, in the sources file's time zone.
 
 ### The sources file
@@ -65,7 +71,9 @@ Host-local, never committed: it names the owner's accounts and calendars. Defaul
 
 `alias` is lowercase letters, digits and `_` (it becomes part of a metadata key) and must
 be unique. A Google holiday calendar is refused. Removing a source removes its entries
-on the next run.
+on the next run. One `events` source may carry `"push": true`: it is the two-way
+calendar that `calendar:live` pushes brain entries to. It still needs to be on the write
+allowlist.
 
 ### Run it by hand
 
@@ -76,13 +84,12 @@ pnpm run calendar:import                # writes the day beads
 pnpm run calendar:import --json         # the full report: per source, per day
 ```
 
-### Schedule it
+### Keep it running
 
-`launchd:gen --import-sources <file> [--import-interval 900]` adds a
-`<label-prefix>.import` job (see `docs/hosting.md`). It sources gog's env file, then runs
-`calendar:import --sources <file>` every interval. It has no live switch because it never
-writes to Google. Its PATH (`--bin-dir`) must hold node, pnpm, gog and the brain `day`
-wrapper (usually `~/.local/bin`).
+`launchd:gen --import-sources <file>` adds the always-on `<label-prefix>.live` job, which
+runs `calendar:live` (see `docs/live-sync.md` and `docs/hosting.md`). It replaced the
+15-minute `<label-prefix>.import` job. Its PATH (`--bin-dir`) must hold node, pnpm, gog
+and the brain store wrappers `day`, `month`, `quarter` and `year` (usually `~/.local/bin`).
 
 ## brain to Google: the write allowlist
 

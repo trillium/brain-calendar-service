@@ -45,6 +45,9 @@ const toEvent = (raw: z.infer<typeof eventSchema>): ProviderEvent => {
   return { ...rest, privateProperties: extendedProperties?.private ?? {} };
 };
 
+/** Validate one raw Google event resource at the boundary. */
+export const toProviderEvent = (raw: unknown): ProviderEvent => toEvent(eventSchema.parse(raw));
+
 const unwrap = (value: unknown, key: string): unknown => {
   if (typeof value === "object" && value !== null && key in value) {
     return (value as Record<string, unknown>)[key];
