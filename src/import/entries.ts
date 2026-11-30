@@ -18,8 +18,8 @@ import type { ProviderEvent } from "../adapters/provider.js";
 export const KEY_PREFIX = "gcal.";
 /** A bead metadata key must match ^[a-zA-Z_][a-zA-Z0-9_./]*$. */
 const KEY_SAFE_ID = /^[A-Za-z0-9_]{1,200}$/;
-/** An event longer than this is clipped to it, so one bad record cannot touch every day. */
-const MAX_SPAN_DAYS = 62;
+/** A guard against a pathological range: no enumeration yields more days than this. */
+const MAX_DAYS = 367;
 
 export interface DayEntry {
   readonly day: string;
@@ -48,12 +48,15 @@ const addDays = (date: string, n: number): string => {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 };
 
-/** Local dates from `first` to `last` inclusive, at most MAX_SPAN_DAYS of them. */
+/** Local dates from `first` to `last` inclusive, at most MAX_DAYS of them. */
 const datesBetween = (first: string, last: string): string[] => {
   const out: string[] = [];
-  for (let d = first; d <= last && out.length < MAX_SPAN_DAYS; d = addDays(d, 1)) out.push(d);
+  for (let d = first; d <= last && out.length < MAX_DAYS; d = addDays(d, 1)) out.push(d);
   return out;
 };
+
+/** A span of local dates, first and last inclusive. */
+type Span = readonly [first: string, last: string];
 
 export const importWindow = (now: Date, timeZone: string, daysAhead: number): ImportWindow => {
   const today = localDate(now, timeZone);
@@ -74,31 +77,41 @@ export const entryKey = (alias: string, id: string): string => {
 };
 
 /** The local days a timed span covers: from its start to just before its end. */
-const timedDays = (start: string, end: string | undefined, timeZone: string): string[] => {
+const timedSpan = (start: string, end: string | undefined, timeZone: string): Span => {
   const s = new Date(start);
   const e = new Date(end ?? start);
   const lastInstant = e.getTime() > s.getTime() ? new Date(e.getTime() - 1) : s;
-  return datesBetween(localDate(s, timeZone), localDate(lastInstant, timeZone));
+  return [localDate(s, timeZone), localDate(lastInstant, timeZone)];
 };
 
 /** An all-day event's end date is exclusive. */
-const allDayDays = (start: string, end: string | undefined): string[] =>
-  datesBetween(start, end !== undefined && end > start ? addDays(end, -1) : start);
+const allDaySpan = (start: string, end: string | undefined): Span => [
+  start,
+  end !== undefined && end > start ? addDays(end, -1) : start,
+];
 
-const eventDays = (event: ProviderEvent, timeZone: string): string[] => {
+const eventSpan = (event: ProviderEvent, timeZone: string): Span | undefined => {
   if (event.start?.dateTime !== undefined) {
-    return timedDays(event.start.dateTime, event.end?.dateTime, timeZone);
+    return timedSpan(event.start.dateTime, event.end?.dateTime, timeZone);
   }
-  if (event.start?.date !== undefined) return allDayDays(event.start.date, event.end?.date);
-  return [];
+  if (event.start?.date !== undefined) return allDaySpan(event.start.date, event.end?.date);
+  return undefined;
 };
 
+/** One entry per window day the span overlaps: the span is clipped to the window first. */
 const onDays = (
-  days: readonly string[],
-  inWindow: ReadonlySet<string>,
+  span: Span | undefined,
+  window: ImportWindow,
   key: string,
   value: string,
-): DayEntry[] => days.filter((day) => inWindow.has(day)).map((day) => ({ day, key, value }));
+): DayEntry[] => {
+  const lo = window.days[0];
+  const hi = window.days[window.days.length - 1];
+  if (span === undefined || lo === undefined || hi === undefined) return [];
+  const first = span[0] > lo ? span[0] : lo;
+  const last = span[1] < hi ? span[1] : hi;
+  return datesBetween(first, last).map((day) => ({ day, key, value }));
+};
 
 export const eventEntries = (
   alias: string,
@@ -106,7 +119,6 @@ export const eventEntries = (
   window: ImportWindow,
   timeZone: string,
 ): DayEntry[] => {
-  const inWindow = new Set(window.days);
   return events
     .filter((event) => event.status !== "cancelled")
     .flatMap((event) => {
@@ -119,7 +131,7 @@ export const eventEntries = (
         end: event.end?.dateTime ?? event.end?.date ?? "",
         ...(allDay ? { allDay: true } : {}),
       });
-      return onDays(eventDays(event, timeZone), inWindow, entryKey(alias, event.id), value);
+      return onDays(eventSpan(event, timeZone), window, entryKey(alias, event.id), value);
     });
 };
 
@@ -135,7 +147,6 @@ export const busyEntries = (
   window: ImportWindow,
   timeZone: string,
 ): DayEntry[] => {
-  const inWindow = new Set(window.days);
   return blocks.flatMap((block) => {
     const id = `busy_${compact(block.start)}_${compact(block.end)}`;
     const value = JSON.stringify({
@@ -146,12 +157,7 @@ export const busyEntries = (
       end: block.end,
       busy: true,
     });
-    return onDays(
-      timedDays(block.start, block.end, timeZone),
-      inWindow,
-      entryKey(alias, id),
-      value,
-    );
+    return onDays(timedSpan(block.start, block.end, timeZone), window, entryKey(alias, id), value);
   });
 };
 

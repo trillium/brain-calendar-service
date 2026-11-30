@@ -84,6 +84,12 @@ describe("the window", () => {
     expect(w.from <= "2026-11-30T08:00:00Z" && w.to >= "2026-12-31T08:00:00Z").toBe(true);
   });
 
+  it("is not cut short for a long daysAhead", () => {
+    const w = importWindow(NOW, TZ, 366);
+    expect(w.days).toHaveLength(367);
+    expect(w.days.at(-1)).toBe("2027-12-01");
+  });
+
   it("takes today from the zone, not from UTC", () => {
     // 2026-12-01 02:00 UTC is still 2026-11-30 in Los Angeles.
     expect(importWindow(new Date("2026-12-01T02:00:00Z"), TZ, 0).days).toEqual(["2026-11-30"]);
@@ -128,6 +134,26 @@ describe("entries", () => {
       "gcal.work.trip@2026-12-01",
       "gcal.work.trip@2026-12-02",
     ]);
+  });
+
+  it("put a long event that began before the window on every window day it overlaps", () => {
+    const month = importWindow(NOW, TZ, 30);
+    const quarter = {
+      id: "q4",
+      start: { date: "2026-10-01" },
+      end: { date: "2027-01-01" },
+      privateProperties: {},
+    };
+    const days = eventEntries("work", [quarter], month, TZ).map((e) => e.day);
+    expect(days).toEqual(month.days);
+    expect(days).toHaveLength(31);
+    const busy = busyEntries(
+      "hats",
+      [{ start: "2026-09-01T00:00:00Z", end: "2027-02-01T00:00:00Z" }],
+      month,
+      TZ,
+    ).map((e) => e.day);
+    expect(busy).toEqual(month.days);
   });
 
   it("skip cancelled events and anything outside the window", () => {

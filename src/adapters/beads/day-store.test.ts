@@ -33,6 +33,11 @@ describe("the day store adapter", () => {
     await expect(createBeadsDayStore(run).read("day-2026-12-01")).rejects.toThrow(DayStoreError);
   });
 
+  it("throws on a store failure that mentions 'not found'", async () => {
+    const { run } = fake(1, "", "Error: database not found");
+    await expect(createBeadsDayStore(run).read("day-2026-12-01")).rejects.toThrow(DayStoreError);
+  });
+
   it("sets and unsets keys in one update", async () => {
     const { run, calls } = fake(0, "");
     await createBeadsDayStore(run).write("day-2026-12-01", { "gcal.w.a": '{"t":"a=b"}' }, [

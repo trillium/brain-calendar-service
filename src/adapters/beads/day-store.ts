@@ -54,7 +54,7 @@ const metadataOf = (stdout: string): Record<string, string> => {
 };
 
 const isNotFound = (result: RunResult): boolean =>
-  result.code !== 0 && /no issues found|not found/i.test(`${result.stdout}\n${result.stderr}`);
+  result.code !== 0 && /no issues found matching/i.test(`${result.stdout}\n${result.stderr}`);
 
 const checkId = (dayId: string): string => {
   if (!DAY_ID.test(dayId)) throw new DayStoreError(`not a day bead id: ${dayId}`);
