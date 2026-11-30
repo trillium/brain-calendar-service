@@ -77,6 +77,9 @@ export const createLiveEngine = (deps: EngineDeps) => {
   const advance = (stamps: readonly string[]) => {
     for (const s of stamps) if (checkpoint === undefined || s > checkpoint) checkpoint = s;
   };
+  /** Rebuild the mirror from every brain-origin event, at any date; after a token is taken. */
+  const resetMirror = async (source: ImportSource): Promise<Set<string>> =>
+    mirror.reset(await deps.syncReaderFor(source.account).brainOrigin(source.calendarId));
 
   /** The full import, reading events by sync token so each read leaves a fresh token. */
   const importAll = async (): Promise<ImportReport> => {
@@ -101,7 +104,7 @@ export const createLiveEngine = (deps: EngineDeps) => {
       const ok = report.sources.find((s) => s.alias === source.alias)?.state === "read";
       if (read === undefined || !ok) continue;
       deps.tokens.set(source.alias, read.nextSyncToken);
-      if (source.push === true) mirror.reset(read.events);
+      if (source.push === true) await resetMirror(source);
     }
     return report;
   };
@@ -126,7 +129,7 @@ export const createLiveEngine = (deps: EngineDeps) => {
     const { page, scope } = await readSource(reader, source, token, span);
     if (source.push === true) {
       const mine = page.events.filter((e) => mirror.owns(e));
-      markDirty(scope === "all" ? mirror.reset(mine) : mirror.apply(mine));
+      markDirty(scope === "all" ? await resetMirror(source) : mirror.apply(mine));
     }
     // Brain-origin events go through too: the import never writes them (entries.ts),
     // and a stray `gcal.*` copy of one is removed.
@@ -183,7 +186,6 @@ export const createLiveEngine = (deps: EngineDeps) => {
       ensureDays,
       index,
       mirror,
-      windowDays: new Set(window().days),
       now: deps.now,
     };
     return settleAll(target, ids);

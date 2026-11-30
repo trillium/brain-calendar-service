@@ -8,6 +8,7 @@ import type { EventPage, IncrementalReader } from "../adapters/gog/sync-reader.j
 import { SyncTokenExpired } from "../adapters/gog/sync-reader.js";
 import type { CalendarProvider, EventDraft, ProviderEvent } from "../adapters/provider.js";
 import type { DayBead, DayBeadFeed, DayStore } from "../import/day-store.js";
+import { isBrainOrigin } from "../import/origin.js";
 import type { PeriodStore } from "../import/provision.js";
 import { assertPermitted } from "../sync/loop/policy.js";
 
@@ -77,6 +78,7 @@ export const fakeGoogle = (clock: Clock) => {
       nextSyncToken: String(logs.get(cal)?.length ?? 0),
     }),
     changes,
+    brainOrigin: async (cal) => [...(events.get(cal)?.values() ?? [])].filter(isBrainOrigin),
   };
   const provider: CalendarProvider = {
     name: "fake",

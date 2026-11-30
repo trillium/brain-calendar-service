@@ -136,10 +136,10 @@ Echoes stop on both sides:
   `--actor brain-calendar-service`.
 - **Creates.** A create is made only right after a fresh read of the Brain calendar. If
   a create's answer was lost, the event shows up there under its entry id instead of
-  being created twice. Only an entry that starts on a day in the window (today through
-  today + `daysAhead`) is created: the full read covers only that window, so an older or
-  further-out entry with no event in view is left alone rather than created again on
-  every reconcile.
+  being created twice. Which entries already have an event is read from every
+  `bcs-origin=brain` event on the Brain calendar at any date, deleted ones included (one
+  read without a sync token or time bounds, at each reconcile and after a 410), so an
+  event moved outside the window still counts and is never created a second time.
 
 The status file's counters (`googleInserts`, `googleUpdates`, `brainWrites`) stay flat
 once a change has settled. That is the check that no loop is running.

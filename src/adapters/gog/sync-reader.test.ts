@@ -51,6 +51,26 @@ describe("the incremental reader", () => {
     expect(params(calls[1])).toMatchObject({ pageToken: "p2" });
   });
 
+  it("lists brain-origin events at any date, every page, read only and with no token", async () => {
+    const { runner, calls } = scripted([
+      JSON.stringify({ items: [{ id: "a" }], nextPageToken: "p2" }),
+      JSON.stringify({ items: [{ id: "b", status: "cancelled" }] }),
+    ]);
+    const events = await createGogSyncReader({ account: "me@example.com", runner }).brainOrigin(
+      "cal",
+    );
+    expect(events.map((e) => e.id)).toEqual(["a", "b"]);
+    expect(calls[0]).toContain("--readonly");
+    expect(params(calls[0])).toEqual({
+      calendarId: "cal",
+      privateExtendedProperty: "bcs-origin=brain",
+      singleEvents: true,
+      showDeleted: true,
+      maxResults: 2500,
+    });
+    expect(params(calls[1])).toMatchObject({ pageToken: "p2" });
+  });
+
   it("asks for changes by token alone", async () => {
     const { runner, calls } = scripted([JSON.stringify({ items: [], nextSyncToken: "t2" })]);
     const page = await createGogSyncReader({ account: "me@example.com", runner }).changes(

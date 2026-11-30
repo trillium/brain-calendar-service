@@ -34,6 +34,10 @@ export const countingReader = (inner: IncrementalReader, c: Counters): Increment
     c.googleReads += 1;
     return inner.changes(id, token);
   },
+  brainOrigin: (id) => {
+    c.googleReads += 1;
+    return inner.brainOrigin(id);
+  },
 });
 
 /** The provider the live sync writes through: counted, and with no delete. */

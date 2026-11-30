@@ -11,6 +11,7 @@
 // does a full listing again.
 
 import { z } from "zod";
+import { BRAIN, ORIGIN } from "../../import/origin.js";
 import type { ProviderEvent } from "../provider.js";
 import { toProviderEvent } from "./provider.js";
 import { execRunner, GogError, type GogRunner } from "./runner.js";
@@ -29,6 +30,8 @@ export interface IncrementalReader {
   ): Promise<EventPage>;
   /** What changed since the token. Throws SyncTokenExpired when Google wants a full sync. */
   changes(calendarId: string, syncToken: string): Promise<EventPage>;
+  /** Every event the live sync pushed from brain, at any date, deleted ones included. */
+  brainOrigin(calendarId: string): Promise<readonly ProviderEvent[]>;
 }
 
 export class SyncTokenExpired extends Error {
@@ -79,18 +82,23 @@ export const createGogSyncReader = (options: SyncReaderOptions): IncrementalRead
       throw new GogError("gog events.list: unexpected output", null, stdout.slice(0, 200));
     }
   };
-  const listAll = async (params: Record<string, unknown>): Promise<EventPage> => {
+  const pages = async (params: Record<string, unknown>) => {
     const events: ProviderEvent[] = [];
     let pageToken: string | undefined;
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const answer = await call(pageToken === undefined ? params : { ...params, pageToken });
       events.push(...(answer.items ?? []).map(toProviderEvent));
-      if (answer.nextSyncToken !== undefined)
-        return { events, nextSyncToken: answer.nextSyncToken };
-      if (answer.nextPageToken === undefined) break;
+      if (answer.nextPageToken === undefined) return { events, token: answer.nextSyncToken };
       pageToken = answer.nextPageToken;
     }
-    throw new GogError(`gog events.list ${String(params.calendarId)}: no sync token`, null, "");
+    throw new GogError(`gog events.list ${String(params.calendarId)}: too many pages`, null, "");
+  };
+  const listAll = async (params: Record<string, unknown>): Promise<EventPage> => {
+    const { events, token } = await pages(params);
+    if (token === undefined) {
+      throw new GogError(`gog events.list ${String(params.calendarId)}: no sync token`, null, "");
+    }
+    return { events, nextSyncToken: token };
   };
   return {
     full: (calendarId, window) =>
@@ -102,5 +110,14 @@ export const createGogSyncReader = (options: SyncReaderOptions): IncrementalRead
       }),
     changes: (calendarId, syncToken) =>
       listAll({ ...COMMON, calendarId: safeId(calendarId), syncToken }),
+    brainOrigin: async (calendarId) => {
+      const privateExtendedProperty = `${ORIGIN}=${BRAIN}`;
+      const read = await pages({
+        ...COMMON,
+        calendarId: safeId(calendarId),
+        privateExtendedProperty,
+      });
+      return read.events;
+    },
   };
 };

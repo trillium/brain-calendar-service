@@ -329,7 +329,7 @@ describe("reconcile", () => {
   const title = (dayId: string, key: string) =>
     JSON.parse(brain.meta(dayId)[key] ?? "{}").title as string | undefined;
 
-  it("creates no second event for an entry once its day has left the window", async () => {
+  it("pushes entries at any date once, and never again as their days leave the window", async () => {
     build();
     brain.set("day-2026-12-01", "cal.x", X());
     brain.addDays("2027-01-15");
@@ -340,14 +340,50 @@ describe("reconcile", () => {
     );
     await engine.reconcile();
     await engine.settleDirty();
-    expect(google.writes).toEqual([`insert ${BRAIN_CAL}`]);
+    const inserts = [`insert ${BRAIN_CAL}`, `insert ${BRAIN_CAL}`];
+    expect(google.writes).toEqual(inserts);
     clock.tick(4 * 24 * 60 * 60);
     for (let i = 0; i < 3; i += 1) {
       await engine.reconcile();
       const { settled } = await engine.settleDirty();
       expect(settled.filter((s) => s.action === "create")).toEqual([]);
     }
-    expect(google.writes).toEqual([`insert ${BRAIN_CAL}`]);
+    expect(google.writes).toEqual(inserts);
+  });
+
+  const moveOut = (id: string) =>
+    google.edit(BRAIN_CAL, id, {
+      start: { dateTime: "2026-12-20T15:00:00-08:00" },
+      end: { dateTime: "2026-12-20T16:00:00-08:00" },
+    });
+
+  it("creates no second event after a restart when the event was moved out of the window", async () => {
+    build();
+    brain.set("day-2026-12-01", "cal.x", X());
+    await engine.reconcile();
+    await engine.settleDirty();
+    moveOut(google.live(BRAIN_CAL)[0]?.id as string);
+    clock.tick(10);
+    build();
+    await engine.reconcile();
+    await engine.settleDirty();
+    expect(google.writes.filter((w) => w.startsWith("insert"))).toHaveLength(1);
+    expect(title("day-2026-12-20", "cal.x")).toBe("X");
+    expect(brain.meta("day-2026-12-01")["cal.x"]).toBeUndefined();
+  });
+
+  it("creates no second event after a 410 full read when the event was moved out of the window", async () => {
+    build();
+    brain.set("day-2026-12-01", "cal.x", X());
+    await engine.reconcile();
+    await engine.settleDirty();
+    moveOut(google.live(BRAIN_CAL)[0]?.id as string);
+    google.expired.add(BRAIN_CAL);
+    await engine.pullSource("brain");
+    google.expired.delete(BRAIN_CAL);
+    await engine.settleDirty();
+    expect(google.writes.filter((w) => w.startsWith("insert"))).toHaveLength(1);
+    expect(title("day-2026-12-20", "cal.x")).toBe("X");
   });
 
   it("keeps when brain first saw an entry's value, so a later Google edit still wins", async () => {
