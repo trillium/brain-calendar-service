@@ -48,6 +48,11 @@
       "reason": "project dictionary extended with calendar/Dolt vocabulary."
     },
     {
+      "file": "scripts/fallow-prepush.sh",
+      "exists": true,
+      "reason": "fallow 1.9 removed the dead-code subcommand Canon's copy runs, so the hook refused every push with 'unrecognized subcommand'. It runs fallow check, the default subcommand, which covers unused code plus circular dependencies and duplication. The --changed-since main scope and the failure handling are Canon's, unchanged."
+    },
+    {
       "file": "scripts/next-migration.sh",
       "exists": true,
       "reason": "C4: migration directory re-pointed from supabase/migrations to migrations/."
@@ -55,7 +60,7 @@
     {
       "file": ".husky/large-files-allowlist.txt",
       "exists": true,
-      "reason": "One entry added: scripts/canon-audit.mjs. The S0 conformance gate and AGENTS.md's generator are one file on purpose - splitting the thing that checks conformance is worse than one file 35 lines over a soft cap - with the reason and a revisit point recorded in canon-profile.json. Revisit at S9, when the 250-line guard becomes a merge condition."
+      "reason": "One entry added: scripts/canon-audit.mjs. The S0 conformance gate and AGENTS.md's generator are one file on purpose - splitting the thing that checks conformance is worse than one file over a soft cap - with the reason and a revisit point recorded in canon-profile.json. Revisit at S9, when the 250-line guard becomes a merge condition."
     },
     {
       "file": ".fallowrc.json",

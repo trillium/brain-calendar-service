@@ -26,8 +26,12 @@ pnpm run db:verify        # the live store matches the declared schema
 pnpm run size:check       # the 250-line guard, as a merge condition
 ```
 
-`canon:audit` failing means this repo has silently drifted from Canon. That is a
-CI failure by design, not an opinion.
+`canon:audit` compares this repo with Canon at the commit pinned in
+`canon-profile.json`, read from git, so the branch the Canon checkout has out
+does not matter. Exit 1 means this repo has silently drifted from Canon at that
+commit. Exit 2 is not drift: `CANON_ROOT` is not a Canon git checkout holding the
+pinned commit (`git fetch origin` there brings in every branch). CI has no Canon
+checkout and does not run it, so run it here.
 
 ## Drive
 
