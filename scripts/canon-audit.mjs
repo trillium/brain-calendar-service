@@ -7,13 +7,15 @@
 // is derived from, which is what stops the two from disagreeing.
 //
 // Three checks, all of which must pass:
-//   1. verbatim files are byte-identical to Canon's canonical copy (by sha256)
+//   1. verbatim files are byte-identical to Canon's copy at the pinned commit
+//      (by sha256), read from git rather than from the checkout's working tree
 //   2. adapted files exist and their adaptations are declared here with a reason
 //   3. canon-profile.json classifies every Canon module, each with a reason, and
 //      AGENTS.md is byte-identical to what the generator emits
 //
 // Exits non-zero on any failure. Writes evidence/stage-00/artifact.json (R4).
 
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -22,13 +24,23 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CANON = process.env.CANON_ROOT ?? join(homedir(), "code", "canon");
-const TEMPLATE = join(CANON, "template");
-if (!existsSync(TEMPLATE)) {
-  console.error(`canon:audit: Canon not found at ${CANON} (no template/ directory there).`);
-  console.error("  This is not drift. Point CANON_ROOT at a Canon checkout and re-run:");
+const profile = JSON.parse(readFileSync(join(ROOT, "canon-profile.json"), "utf8"));
+// Canon is read at the pin, never from the checkout's working tree: Canon's main
+// moves on its own and need not contain the pin, so the working tree would make
+// the verdict depend on which branch the checkout has out, not on this repo.
+const PIN = profile.canon.pinnedCommit;
+const git = (...args) => spawnSync("git", ["-C", CANON, ...args], { maxBuffer: 1 << 24 });
+if (git("cat-file", "-e", `${PIN}^{commit}`).status !== 0) {
+  console.error(`canon:audit: no Canon git checkout at ${CANON} holds pinned commit ${PIN}.`);
+  console.error("  This is not drift. Point CANON_ROOT at a Canon checkout that has the pin");
+  console.error("  (git fetch origin there brings in every branch) and re-run:");
   console.error("    CANON_ROOT=/path/to/canon pnpm run canon:audit");
   process.exit(2);
 }
+const canonCopy = (rel) => {
+  const shown = git("show", `${PIN}:template/${rel}`);
+  return shown.status === 0 ? shown.stdout : null;
+};
 const WRITE = process.argv.includes("--write");
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
@@ -37,7 +49,6 @@ const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 // project has silently forked Canon and did not notice.
 const VERBATIM = [
   "scripts/tsc-staged.sh",
-  "scripts/fallow-prepush.sh",
   ".husky/pre-commit",
   ".husky/pre-push",
   ".husky/commit-msg",
@@ -54,10 +65,12 @@ const ADAPTED = {
   "vitest.config.ts":
     "C5: Node environment instead of jsdom; the risky logic here is temporal and server-side. Canon's jsdom config is added as a second project when a UI exists.",
   "cspell.json": "project dictionary extended with calendar/Dolt vocabulary.",
+  "scripts/fallow-prepush.sh":
+    "fallow 1.9 removed the dead-code subcommand Canon's copy runs, so the hook refused every push with 'unrecognized subcommand'. It runs fallow check, the default subcommand, which covers unused code plus circular dependencies and duplication. The --changed-since main scope and the failure handling are Canon's, unchanged.",
   "scripts/next-migration.sh":
     "C4: migration directory re-pointed from supabase/migrations to migrations/.",
   ".husky/large-files-allowlist.txt":
-    "One entry added: scripts/canon-audit.mjs. The S0 conformance gate and AGENTS.md's generator are one file on purpose - splitting the thing that checks conformance is worse than one file 35 lines over a soft cap - with the reason and a revisit point recorded in canon-profile.json. Revisit at S9, when the 250-line guard becomes a merge condition.",
+    "One entry added: scripts/canon-audit.mjs. The S0 conformance gate and AGENTS.md's generator are one file on purpose - splitting the thing that checks conformance is worse than one file over a soft cap - with the reason and a revisit point recorded in canon-profile.json. Revisit at S9, when the 250-line guard becomes a merge condition.",
   ".fallowrc.json":
     "R1 rule 6 + S2: Canon's ignorePatterns exclude **/*.test.* from the graph entirely, which makes any module imported ONLY by a test look unreachable - and this repo's domain modules are imported only by their tests, by design, because domain/ has no I/O and therefore no runtime entry point. Test files are therefore IN the graph here, so test-only modules are reachable. Duplication threshold, complexity caps and the circular/boundary error rules are Canon's, unchanged.",
   "scripts/db-migrate.mjs":
@@ -98,14 +111,13 @@ const results = { verbatim: [], adapted: [], modules: [], rules: [], generated: 
 
 // --- 1. verbatim files -------------------------------------------------------
 for (const rel of VERBATIM) {
-  const ours = join(ROOT, rel);
-  const canon = join(TEMPLATE, rel);
-  if (!existsSync(canon)) {
-    failures.push(`${rel}: canon copy not found at ${canon}`);
+  const canon = canonCopy(rel);
+  if (canon === null) {
+    failures.push(`${rel}: Canon has no copy at ${PIN}:template/${rel}`);
     continue;
   }
-  const a = sha256(readFileSync(ours));
-  const b = sha256(readFileSync(canon));
+  const a = sha256(readFileSync(join(ROOT, rel)));
+  const b = sha256(canon);
   const ok = a === b;
   results.verbatim.push({ file: rel, ok, ours: a.slice(0, 12), canon: b.slice(0, 12) });
   if (!ok)
@@ -121,7 +133,6 @@ for (const [rel, reason] of Object.entries(ADAPTED)) {
 }
 
 // --- 3. canon-profile.json completeness --------------------------------------
-const profile = JSON.parse(readFileSync(join(ROOT, "canon-profile.json"), "utf8"));
 const classified = new Map(profile.modules.map((m) => [m.module, m]));
 for (const mod of EXPECTED_MODULES) {
   const entry = classified.get(mod);
@@ -197,7 +208,7 @@ if (WRITE) {
 const artifact = {
   stage: "S0",
   generatedBy: "scripts/canon-audit.mjs",
-  canonCommit: profile.canon.pinnedCommit,
+  canonCommit: PIN,
   moduleStatuses: Object.fromEntries(
     EXPECTED_MODULES.map((m) => [m, classified.get(m)?.status ?? "MISSING"]),
   ),
@@ -217,7 +228,7 @@ writeFileSync(
 );
 
 console.log("canon:audit");
-console.log(`  canon: ${CANON} @ ${profile.canon.pinnedCommit}`);
+console.log(`  canon: ${CANON} @ ${PIN}`);
 for (const m of results.modules) {
   console.log(`  ${m.ok ? "ok  " : "FAIL"} ${m.module.padEnd(22)} ${m.status}`);
 }

@@ -188,6 +188,6 @@
     "Resolution of a specific quarantined conflict."
   ],
   "largeFileAllowlist": {
-    "scripts/canon-audit.mjs": "S0's conformance gate plus AGENTS.md's generator. Splitting them would put the thing that checks conformance in two files, which is worse than one file 35 lines over a soft cap. Revisit at S9 when the guard becomes a merge condition: split then, or raise the cap knowingly."
+    "scripts/canon-audit.mjs": "S0's conformance gate plus AGENTS.md's generator. Splitting them would put the thing that checks conformance in two files, which is worse than one file over a soft cap. Revisit at S9 when the guard becomes a merge condition: split then, or raise the cap knowingly."
   }
 }
