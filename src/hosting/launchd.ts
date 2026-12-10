@@ -22,6 +22,7 @@
 
 import { isAbsolute, join } from "node:path";
 import { renderPlist } from "./plist.js";
+import { validateWatch, watchJob } from "./watch-job.js";
 
 export interface HostConfig {
   /** Label namespace, e.g. `com.example.brain-calendar`. Reverse-DNS, no spaces. */
@@ -52,6 +53,10 @@ export interface HostConfig {
   readonly writeAllowlistFile?: string;
   /** How often each calendar is read by its sync token. */
   readonly pollSeconds?: number;
+  /** Seconds between health checks of the live sync; the watch job is added with the live job. */
+  readonly watchIntervalSeconds?: number;
+  /** Absolute path of the executable that delivers an alert (see scripts/live-watch.mts). */
+  readonly alertCommand?: string;
 }
 
 interface Job {
@@ -105,6 +110,7 @@ const validateLive = (c: HostConfig): void => {
   if (c.writeAllowlistFile !== undefined) {
     requireAbsolute("writeAllowlistFile", c.writeAllowlistFile);
   }
+  validateWatch(c, (m) => new HostConfigError(m));
   if ((c.pollSeconds ?? MIN_POLL_SECONDS) < MIN_POLL_SECONDS) {
     throw new HostConfigError(`pollSeconds must be at least ${MIN_POLL_SECONDS}`);
   }
@@ -229,6 +235,8 @@ export const buildJobs = (config: HostConfig): Job[] => {
     doltJob(config),
     mcpJob(config),
     ...config.calendars.map((calendar) => syncJob(config, calendar)),
-    ...(config.importSourcesFile === undefined ? [] : [liveJob(config, config.importSourcesFile)]),
+    ...(config.importSourcesFile === undefined
+      ? []
+      : [liveJob(config, config.importSourcesFile), watchJob(config, jobPath(config))]),
   ];
 };

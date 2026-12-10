@@ -154,6 +154,29 @@ does not encrypt (see `docs/mcp-auth.md`). A client on another machine needs a t
 reverse proxy that terminates TLS and forwards to `127.0.0.1:3398`. Choosing and
 running that is an owner decision, not something this repo configures.
 
+## Alerting on the live sync
+
+`--import-sources` also adds `<label-prefix>.live-watch`, an interval job (`--watch-seconds`,
+default 300) that runs `pnpm run live:watch`. It is a separate job because a dead or hung
+sync cannot report itself. It reads `live/status.json` and alerts when:
+
+- the status file is missing, unreadable, or not rewritten for 5 minutes (stopped or hung);
+- the full reconcile has not succeeded for 40 minutes (it runs every 15);
+- a polled step (brain, or one Google calendar) has not succeeded for 10 minutes.
+
+Single failed steps are not alerts: the sync retries them itself (about 50 a day on mini0,
+mostly TLS timeouts, all recovered), so health is judged by how long since each step last
+succeeded. One alert is sent when a problem appears, a reminder every 2 hours
+(`--repeat-minutes`) while it lasts, and one message when everything passes again. Alerts
+are also appended to `live/alerts.log`.
+
+**Delivery is a command you choose.** `--alert-command /abs/path` (to `launchd:gen`) runs
+that executable as `<cmd> <subject> <body>`; point it at a script that posts to a webhook,
+sends mail or pushes to a phone. Without one the job raises a macOS notification, which
+only helps if someone is looking at that Mac. If the command fails the job exits 1 and
+sends the alert again on its next run. The repo ships no command and holds no webhook
+address or token: that is the owner's choice and secret.
+
 ## Known gaps
 
 - **Live sync rounds append to `evidence/soak/report.json` inside the checkout**, so a
@@ -161,8 +184,9 @@ running that is an owner decision, not something this repo configures.
   without stashing or committing it, or keep the host checkout on a branch that expects it.
 - **No backup of the Dolt data directory** is configured. The history is the audit trail;
   a `dolt backup` or a periodic copy of the data directory is a decision for the owner.
-- **No alerting.** A failed sync exits non-zero into its `.err.log` and launchd tries
-  again at the next interval; nothing tells a human.
+- **Alerting covers the live sync only.** The `live-watch` job (below) alerts on a stopped
+  or stuck live sync. The Dolt and MCP jobs and the interval `sync:once` jobs have none: a
+  failure lands in their `.err.log`.
 - **No auto-update.** Deploying a new version is `git pull`, `pnpm install --frozen-lockfile`,
   `db:migrate`, then `kickstart -k` the jobs.
 

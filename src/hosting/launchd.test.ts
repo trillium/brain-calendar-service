@@ -187,3 +187,25 @@ describe("the live sync job", () => {
     expect(execFileSync("plutil", ["-lint", file], { encoding: "utf8" })).toContain("OK");
   });
 });
+
+describe("live sync watch job", () => {
+  const live: HostConfig = { ...base, importSourcesFile: "/srv/sources.json" };
+
+  it("is added with the live job and runs on an interval, not kept alive", () => {
+    const watch = job(live, ".live-watch");
+    expect(watch.plist).toContain("<string>live:watch</string>");
+    expect(watch.plist).toContain("<key>StartInterval</key><integer>300</integer>");
+    expect(watch.plist).not.toContain("<key>KeepAlive</key>");
+  });
+
+  it("is absent without a live sync, and passes the alert command by path", () => {
+    expect(buildJobs(base).some((j) => j.label.endsWith(".live-watch"))).toBe(false);
+    const withCmd = job({ ...live, alertCommand: "/srv/alert.sh" }, ".live-watch");
+    expect(withCmd.plist).toContain("<key>LIVE_ALERT_COMMAND</key><string>/srv/alert.sh</string>");
+  });
+
+  it("rejects a relative alert command and a too-short interval", () => {
+    expect(() => buildJobs({ ...live, alertCommand: "alert.sh" })).toThrow(HostConfigError);
+    expect(() => buildJobs({ ...live, watchIntervalSeconds: 10 })).toThrow(HostConfigError);
+  });
+});

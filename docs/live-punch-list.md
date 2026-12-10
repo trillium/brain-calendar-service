@@ -64,7 +64,7 @@ runbook's own L3/L4.
 
 - A longer soak on the host once item 1 is cleared: run `docs/soak.md` end to end
   (needs a live gog, so it was prepared and not faked).
-- Alerting on a failed sync, a Dolt backup, and a deploy/update script (listed as known
+- A Dolt backup, and a deploy/update script (listed as known
   gaps in `docs/hosting.md`).
 - An integration test that runs `mcp:http` as a child process with the real token flow
   (the unit and socket tests cover the logic; the process was driven by hand).

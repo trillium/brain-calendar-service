@@ -170,6 +170,7 @@ provisions day beads.
 | Is it up | `launchctl print "gui/$(id -u)/com.brain-calendar.live" \| head` |
 | What it is doing | `~/Library/Logs/brain-calendar/live.{out,err}.log`, one line per change |
 | Counters, last runs, recent errors | `~/Library/Application Support/brain-calendar/live/status.json` (rewritten when counters or errors change, else once a minute) |
+| Is anyone told when it stops | the `live-watch` job, `docs/hosting.md` ("Alerting on the live sync"); `live/alerts.log` |
 | Restart | `launchctl kickstart -k "gui/$(id -u)/com.brain-calendar.live"` |
 
 Flags: `--sources`, `--allowlist`, `--state-dir`, `--poll-seconds` (15),

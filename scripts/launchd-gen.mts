@@ -6,14 +6,16 @@
 //   pnpm run launchd:gen --out ~/brain-calendar-launchd --account me@example.com \
 //     --token-file ~/.config/brain-calendar/mcp-token --calendar 1 [--live] \
 //     [--import-sources ~/.config/brain-calendar/import-sources.json
-//      --allowlist ~/.config/brain-calendar/write-allowlist.json --poll-seconds 15]
+//      --allowlist ~/.config/brain-calendar/write-allowlist.json --poll-seconds 15
+//      --alert-command ~/.config/brain-calendar/alert.sh --watch-seconds 300]
 //
 // Without --live the sync jobs run `sync:once --dry-run`: they read the calendar and
 // write nothing. --live is the switch that lets a job write to a calendar, and only
 // to one on the write allowlist. --import-sources adds the always-on two-way sync job
 // (`calendar:live`, docs/live-sync.md), kept alive by launchd; it writes to Google only
 // for the calendar on the write allowlist. The job polls each calendar by its sync
-// token; Google push notifications are not used.
+// token; Google push notifications are not used. With it comes `<prefix>.live-watch`,
+// an interval job that alerts a person when the live sync is stopped or stuck.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -56,6 +58,10 @@ const config: HostConfig = {
     : {}),
   ...(all("allowlist").length > 0 ? { writeAllowlistFile: resolve(one("allowlist")) } : {}),
   ...(all("poll-seconds").length > 0 ? { pollSeconds: Number(one("poll-seconds")) } : {}),
+  ...(all("alert-command").length > 0 ? { alertCommand: resolve(one("alert-command")) } : {}),
+  ...(all("watch-seconds").length > 0
+    ? { watchIntervalSeconds: Number(one("watch-seconds")) }
+    : {}),
 };
 
 const out = resolve(one("out"));
