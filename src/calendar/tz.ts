@@ -7,11 +7,11 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadSources } from "../import/sources.js";
-import { badInput } from "./errors.js";
+import { badInput, CalendarError } from "./errors.js";
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const NAIVE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/;
-const OFFSET = /(Z|[+-]\d{2}:\d{2})$/i;
+const OFFSET = /(Z|[+-](\d{2}):(\d{2}))$/i;
 
 const isZone = (zone: string): boolean => {
   try {
@@ -22,24 +22,41 @@ const isZone = (zone: string): boolean => {
   }
 };
 
-const defaultSourcesPath = (): string =>
-  process.env.CALENDAR_IMPORT_SOURCES ??
-  join(homedir(), ".config/brain-calendar/import-sources.json");
+const defaultSourcesPath = (env: NodeJS.ProcessEnv): string =>
+  env.CALENDAR_IMPORT_SOURCES ??
+  join(env.HOME ?? homedir(), ".config/brain-calendar/import-sources.json");
 
 interface ZoneInput {
   readonly flag: string | undefined;
   readonly sourcesFlag: string | undefined;
+  readonly env: NodeJS.ProcessEnv;
 }
 
-export const resolveZone = ({ flag, sourcesFlag }: ZoneInput): string => {
+export const resolveZone = ({ flag, sourcesFlag, env }: ZoneInput): string => {
   if (flag !== undefined) {
     if (!isZone(flag))
       throw badInput(`unknown time zone ${flag}`, "Use an IANA name such as America/Los_Angeles");
     return flag;
   }
-  const path = sourcesFlag ?? defaultSourcesPath();
-  if (existsSync(path)) return loadSources(path).timeZone;
+  const path = sourcesFlag ?? defaultSourcesPath(env);
+
+  if (existsSync(path)) return sourcesZone(path);
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
+};
+
+const sourcesZone = (path: string): string => {
+  try {
+    return loadSources(path).timeZone;
+  } catch (error) {
+    throw new CalendarError(
+      "CONFIG_ERROR",
+      String(error instanceof Error ? error.message : error),
+      [
+        "Pass --tz <zone> (for example America/Los_Angeles) to skip the sources file",
+        `Or fix the file at ${path}`,
+      ],
+    );
+  }
 };
 
 export const isDate = (s: string): boolean => {
@@ -97,11 +114,27 @@ export const zonedInstant = (wall: string, zone: string): string | undefined => 
   const m = NAIVE.exec(wall);
   if (m === null) return undefined;
   const [y, mo, d, h, mi, s] = [m[1], m[2], m[3], m[4], m[5], m[6] ?? "0"].map(Number) as number[];
+  if (!isDate(`${m[1]}-${m[2]}-${m[3]}`) || !clockOk(h as number, mi as number, s as number)) {
+    return undefined;
+  }
   const asUtc = Date.UTC(y as number, (mo as number) - 1, d as number, h, mi, s);
   const first = asUtc - offsetMs(zone, asUtc);
   const offset = offsetMs(zone, asUtc - offsetMs(zone, first));
   const text = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${pad(s as number)}`;
   return `${text}${offsetText(offset)}`;
+};
+
+const clockOk = (h: number, m: number, sec: number): boolean => h < 24 && m < 60 && sec < 60;
+
+/** A real RFC 3339 time: a calendar date that exists, a clock that exists, an offset in range. */
+export const isRfc3339 = (s: string): boolean => {
+  const m = /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/i.exec(
+    s,
+  );
+  if (m === null || !isDate(m[1] as string)) return false;
+  const off = OFFSET.exec(s);
+  const offsetOk = off?.[2] === undefined || (Number(off[2]) < 24 && Number(off[3]) < 60);
+  return clockOk(Number(m[2]), Number(m[3]), Number(m[4])) && offsetOk;
 };
 
 export const hasOffset = (s: string): boolean => OFFSET.test(s);

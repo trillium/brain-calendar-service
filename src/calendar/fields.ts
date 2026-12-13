@@ -5,7 +5,7 @@
 
 import { type EntryFields, parseEntry } from "../live/entry.js";
 import { badInput } from "./errors.js";
-import { addDays, daysBetween, hasOffset, isDate, zonedInstant } from "./tz.js";
+import { addDays, daysBetween, hasOffset, isDate, isRfc3339, zonedInstant } from "./tz.js";
 
 const DEFAULT_MINUTES = 60;
 
@@ -21,14 +21,19 @@ export interface FieldInput {
 
 const instantOf = (flag: string, value: string, zone: string): string => {
   if (hasOffset(value)) {
-    if (Number.isNaN(Date.parse(value))) throw badInput(`--${flag} ${value} is not a time`);
+    if (!isRfc3339(value)) {
+      throw badInput(
+        `--${flag} ${value} is not a real time`,
+        "Use a date and clock that exist, such as 2026-12-05T15:00:00-08:00",
+      );
+    }
     return value;
   }
   const zoned = zonedInstant(value, zone);
   if (zoned === undefined) {
     throw badInput(
       `--${flag} ${value} is not a time`,
-      "Use YYYY-MM-DDTHH:MM (in the working zone) or a full RFC 3339 time with an offset",
+      "Use a real YYYY-MM-DDTHH:MM (in the working zone) or a full RFC 3339 time with an offset",
       "For an all-day entry add --all-day and give dates",
     );
   }

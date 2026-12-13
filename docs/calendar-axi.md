@@ -31,11 +31,12 @@ before it is written.
 | `change <id> --day <day>` | any field; moving only the start keeps the length; a new start day sets the new key first, then removes the old one |
 
 Output is TOON; `--json` gives JSON. Errors carry `code` and `hints`. Exit 2 is bad input, 3 is
-no such entry, 1 is a store failure. Repeating an `add --id`, or a `change` that
-stays on the same day, answers `result: unchanged` and writes nothing. A `change` that moves the
-entry is not repeatable by its old day (the entry has left it): the repeat is NOT_FOUND, exit 3.
-A move onto a day that already holds the same id is refused with ID_EXISTS, unless that day's
-copy is already the moved value (a half-finished move), which the repeat completes. Calling the
+no such entry, 1 is a store failure. Repeating an `add --id` or a `change` answers
+`result: unchanged` and writes nothing, including a repeated move (the entry is looked up on its
+new day). A move onto a day that already holds the same id is refused with ID_EXISTS, unless that
+day's copy is already the moved value (a half-finished move), which the repeat completes. An invalid
+entry is replaced whole by `change` with `--title` and `--start`; `problems` prints the fix for each
+kind. Times must be real: `2026-02-30T10:00` and `T24:00` are refused (exit 2). Calling the
 tool with window flags but no `show` or `problems` is bad input, exit 2.
 
 ## Time zone
@@ -48,14 +49,16 @@ computes it.
 ## Install
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm run build            # tsc into dist/, with dist/package.json marking it ESM
+pnpm install --frozen-lockfile   # all dependencies: the build needs typescript
+pnpm run build                   # tsc into dist/, with dist/package.json marking it ESM
+pnpm prune --prod                # then keep only what runs
 node dist/bin/calendar-axi.js --version
 ```
 
 `package.json` has `"bin": {"calendar-axi": "./dist/bin/calendar-axi.js"}`, so a nix package
-builds it the way it builds `lease-axi`: install production dependencies, run `pnpm run build`,
-and link the bin. From a checkout without building: `pnpm run calendar-axi -- show`.
+builds it the way it builds `lease-axi`: install dependencies, run `pnpm run build`, prune to
+production dependencies, and link the bin. `pnpm run build:check` (also a CI step) builds and runs
+the built entry, which loads its whole import graph. From a checkout without building: `pnpm run calendar-axi -- show`.
 
 ## Testing without the real store
 

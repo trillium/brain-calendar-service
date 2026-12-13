@@ -188,7 +188,7 @@ describe("change", () => {
     expect(beads()["day-2026-12-05"]?.metadata["cal.dentist"]).toBe(original);
   });
 
-  it("finishes a move that stopped after the new key was set, and a repeat is not found", async () => {
+  it("finishes a move that stopped after the new key was set, and a repeat is unchanged", async () => {
     const first = seed();
     await first.run(...move);
     const movedValue = first.beads()["day-2026-12-06"]?.metadata["cal.dentist"] ?? "";
@@ -199,7 +199,9 @@ describe("change", () => {
     expect((await half.run(...move)).data.result).toBe("moved");
     expect(half.beads()["day-2026-12-05"]?.metadata["cal.dentist"]).toBeUndefined();
     expect(half.beads()["day-2026-12-06"]?.metadata["cal.dentist"]).toBe(movedValue);
-    expect((await half.run(...move)).exitCode).toBe(3);
+    const again = await half.run(...move);
+    expect(again.data).toMatchObject({ result: "unchanged", day: "2026-12-06" });
+    expect(half.writes()).toHaveLength(2);
   });
 
   it("edits the title and clears the location, and a repeat writes nothing", async () => {
@@ -251,5 +253,103 @@ describe("change", () => {
     expect(longer.data.entry.end).toBe("2026-12-27");
     const timed = await run("change", "hol", "--day", "2026-12-24", "--timed", ...LA);
     expect(timed.exitCode).toBe(2);
+  });
+
+  it("names the day an entry is on when --day is wrong, and still refuses a different change", async () => {
+    const { run, writes } = seed();
+    const wrong = await run("change", "dentist", "--day", "2026-12-06", "--title", "x", ...LA);
+    expect(wrong.exitCode).toBe(3);
+    expect(wrong.data.hints[0]).toContain("It is on 2026-12-05");
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("checks --day: today and tomorrow work, a malformed day exits 2 not 1", async () => {
+    const { run } = makeStore([dayBead("2026-12-05"), dayBead("2026-12-06")]);
+    const bad = await run("change", "dentist", "--day", "2026-13-40", "--title", "x", ...LA);
+    expect(bad.exitCode).toBe(2);
+    expect(bad.data.error.code).toBe("VALIDATION_ERROR");
+    const today = await run("change", "dentist", "--day", "today", "--title", "x", ...LA);
+    expect(today.exitCode).toBe(3);
+    expect(today.data.error.message).toContain("2026-12-05");
+  });
+
+  it("rewrites an invalid entry whole, and says how when the input is not enough", async () => {
+    const { run, beads } = makeStore([dayBead("2026-12-05", { "cal.broken": '{"title":"x"}' })]);
+    const partial = await run("change", "broken", "--day", "2026-12-05", "--title", "Fixed", ...LA);
+    expect(partial.exitCode).toBe(2);
+    expect(partial.data.error.code).toBe("INVALID_ENTRY");
+    expect(partial.data.hints[0]).toContain("--title <t> --start <time>");
+    const full = await run(
+      "change",
+      "broken",
+      "--day",
+      "2026-12-05",
+      "--title",
+      "Fixed",
+      "--start",
+      "2026-12-05T10:00",
+      ...LA,
+    );
+    expect(full.data.result).toBe("changed");
+    expect(JSON.parse(beads()["day-2026-12-05"]?.metadata["cal.broken"] ?? "").title).toBe("Fixed");
+    expect((await run("problems", "--json")).data.count).toBe(0);
+  });
+});
+
+describe("times that do not exist", () => {
+  it("are refused with exit 2 and write nothing, however they are spelled", async () => {
+    const { run, writes } = makeStore([dayBead("2026-12-05")]);
+    const bad = [
+      "2026-02-30T10:00",
+      "2026-12-05T24:00",
+      "2026-12-05T10:60",
+      "2026-02-30T10:00:00Z",
+      "2026-12-05T25:00:00-08:00",
+      "2026-12-05T10:00:00+24:00",
+      "2026-12-05T10:00:00+05:99",
+    ];
+    for (const start of bad) {
+      const r = await run("add", "--title", "x", "--start", start, ...LA);
+      expect(r.exitCode, start).toBe(2);
+      expect(r.data.error.code).toBe("VALIDATION_ERROR");
+    }
+    const end = await run(
+      "add",
+      "--title",
+      "x",
+      "--start",
+      "2026-12-05T10:00",
+      "--end",
+      "2026-02-30T10:00",
+      ...LA,
+    );
+    expect(end.exitCode).toBe(2);
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("leaves real edge times alone", async () => {
+    const { run } = makeStore([dayBead("2028-02-29")]);
+    const leap = await run(
+      "add",
+      "--title",
+      "x",
+      "--start",
+      "2028-02-29T23:59:59-08:00",
+      "--end",
+      "2028-03-01T00:30:00-08:00",
+      ...LA,
+    );
+    expect(leap.exitCode).toBe(0);
+  });
+});
+
+describe("store failures", () => {
+  it("report a failed period bead create as STORE_ERROR with a hint, not UNKNOWN", async () => {
+    const { run, env } = makeStore();
+    env.BRAIN_YEAR_CLI = "/usr/bin/false";
+    const r = await run("add", "--title", "x", "--start", "2031-01-01T10:00", ...LA);
+    expect(r.exitCode).toBe(1);
+    expect(r.data.error.code).toBe("STORE_ERROR");
+    expect(r.data.hints.length).toBeGreaterThan(0);
   });
 });

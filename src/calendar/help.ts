@@ -24,7 +24,9 @@ examples:
   calendar-axi change c1a2b3 --day 2026-12-05 --start 2026-12-05T16:30
   calendar-axi problems
 notes:
-  Dates are YYYY-MM-DD (or today, tomorrow); times without an offset are in the working zone.
+  --day, --week, --from, --to and change's --day take YYYY-MM-DD, today, tomorrow or yesterday.
+  --month takes YYYY-MM. Times (--start, --end) are YYYY-MM-DDTHH:MM in the working zone, or
+  RFC 3339 with an offset; all-day entries take dates.
   Zone: --tz, else the live sync's sources file, else this Mac's zone.
   All-day --end is exclusive, as in Google: a one-day entry on the 5th ends on the 6th.
   Writes go to the brain day store (BRAIN_DAY_CLI, default "day") and reach Google through the

@@ -146,13 +146,20 @@ both entries are gone.
 never calls Google. Try it only against a throwaway day store: point `BRAIN_DAY_CLI` and
 `BRAIN_MONTH_CLI`, `BRAIN_QUARTER_CLI`, `BRAIN_YEAR_CLI` at wrappers around
 `fixtures/day/fake-day.mjs` (a wrapper sets `FAKE_DAY_STORE` to a JSON file and runs
-`node fixtures/day/fake-day.mjs <kind> "$@"`). This transcript is from the built entry
-(`pnpm run build`) against such a store holding one imported three-day event:
+`node fixtures/day/fake-day.mjs <kind> "$@"`). This is the whole output of one session of the
+built entry (`pnpm run build` first) against such a store holding one imported three-day event,
+not trimmed:
 
-```sh
-node dist/bin/calendar-axi.js add --id dentist --title Dentist --start 2026-12-10T15:00 --minutes 45 --tz America/Los_Angeles
 ```
-```
+$ node dist/bin/calendar-axi.js show --week 2026-12-09 --tz America/Los_Angeles
+tz: America/Los_Angeles
+from: 2026-12-07
+to: 2026-12-13
+entries[1]{day,id,source,mode,title,start,end,allDay,description,location}:
+  2026-12-09,trip,work,read-only,Offsite,2026-12-09,2026-12-12,true,"",""
+[exit 0]
+
+$ node dist/bin/calendar-axi.js add --id dentist --title Dentist --start 2026-12-10T15:00 --minutes 45 --tz America/Los_Angeles
 result: created
 id: dentist
 day: 2026-12-10
@@ -163,24 +170,88 @@ entry:
   allDay: false
   description: ""
   location: ""
-```
-Repeating it answers `result: unchanged` and writes nothing. Moving the start to the next day:
-```sh
-node dist/bin/calendar-axi.js change dentist --day 2026-12-10 --start 2026-12-11T09:00 --tz America/Los_Angeles
-```
-```
+[exit 0]
+
+$ node dist/bin/calendar-axi.js add --id dentist --title Dentist --start 2026-12-10T15:00 --minutes 45 --tz America/Los_Angeles
+result: unchanged
+id: dentist
+day: 2026-12-10
+entry:
+  title: Dentist
+  start: "2026-12-10T15:00:00-08:00"
+  end: "2026-12-10T15:45:00-08:00"
+  allDay: false
+  description: ""
+  location: ""
+[exit 0]
+
+$ node dist/bin/calendar-axi.js change dentist --day 2026-12-10 --start 2026-12-11T09:00 --tz America/Los_Angeles
 result: moved
 id: dentist
 day: 2026-12-11
 fromDay: 2026-12-10
-```
-It set `cal.dentist` on `day-2026-12-11` first, then unset it on `day-2026-12-10`, both with
-`--actor calendar-axi`. A bad call prints a code and hints and exits 2:
-```
+entry:
+  title: Dentist
+  start: "2026-12-11T09:00:00-08:00"
+  end: "2026-12-11T09:45:00-08:00"
+  allDay: false
+  description: ""
+  location: ""
+[exit 0]
+
+$ node dist/bin/calendar-axi.js show --from 2026-12-10 --to 2026-12-11 --tz America/Los_Angeles
+tz: America/Los_Angeles
+from: 2026-12-10
+to: 2026-12-11
+entries[2]{day,id,source,mode,title,start,end,allDay,description,location}:
+  2026-12-10,trip,work,read-only,Offsite,2026-12-09,2026-12-12,true,"",""
+  2026-12-11,dentist,brain,edit,Dentist,"2026-12-11T09:00:00-08:00","2026-12-11T09:45:00-08:00",false,"",""
+[exit 0]
+
+$ node dist/bin/calendar-axi.js change dentist --day 2026-12-10 --start 2026-12-11T09:00 --tz America/Los_Angeles
+result: unchanged
+id: dentist
+day: 2026-12-11
+entry:
+  title: Dentist
+  start: "2026-12-11T09:00:00-08:00"
+  end: "2026-12-11T09:45:00-08:00"
+  allDay: false
+  description: ""
+  location: ""
+[exit 0]
+
+$ node dist/bin/calendar-axi.js change dentist --day 2026-12-10 --title x --tz America/Los_Angeles
+error:
+  code: NOT_FOUND
+  message: no entry dentist on 2026-12-10
+hints[2]: "It is on 2026-12-11: calendar-axi change dentist --day 2026-12-11 ...",Entries imported from Google (gcal.*) are read only and cannot be changed here
+[exit 3]
+
+$ node dist/bin/calendar-axi.js add --title x --start 2026-02-30T10:00 --tz America/Los_Angeles
+error:
+  code: VALIDATION_ERROR
+  message: "--start 2026-02-30T10:00 is not a time"
+hints[2]: "Use a real YYYY-MM-DDTHH:MM (in the working zone) or a full RFC 3339 time with an offset",For an all-day entry add --all-day and give dates
+[exit 2]
+
+$ node dist/bin/calendar-axi.js add --title x --start next-tuesday --tz America/Los_Angeles
 error:
   code: VALIDATION_ERROR
   message: "--start next-tuesday is not a time"
+hints[2]: "Use a real YYYY-MM-DDTHH:MM (in the working zone) or a full RFC 3339 time with an offset",For an all-day entry add --all-day and give dates
+[exit 2]
+
+$ node dist/bin/calendar-axi.js problems --tz America/Los_Angeles
+scope: every day bead
+count: 0
+problems: []
+[exit 0]
 ```
+
+The store's call log for that session shows the move set `cal.dentist` on `day-2026-12-11`
+first, then unset it on `day-2026-12-10`, both with `--actor calendar-axi`.
+
 **UNVERIFIED** against the real day store and the live sync (by design, nothing here wrote to
 them): that an added entry reaches Google is the live sync's behavior, shown in
 [docs/live-sync.md](live-sync.md).

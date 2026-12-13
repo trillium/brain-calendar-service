@@ -2,6 +2,7 @@
 // real one: through CLI processes named by BRAIN_DAY_CLI (and BRAIN_<KIND>_CLI for the
 // year, quarter and month beads). The real `day` command is never run.
 
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -37,7 +38,7 @@ export const makeStore = (seed: readonly SeedBead[] = []) => {
   }
   writeFileSync(store, JSON.stringify(db));
   writeFileSync(log, "");
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? "" };
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? "", HOME: dir };
   for (const kind of KINDS) {
     const bin = join(dir, kind);
     writeFileSync(
@@ -72,3 +73,12 @@ export const brainEntry = (title: string, start: string, end: string, extra = {}
 
 export const imported = (alias: string, id: string, start: string, end: string, extra = {}) =>
   JSON.stringify({ id, calendar: alias, title: `ev ${id}`, start, end, ...extra });
+
+/** The process an agent runs, with a fixed environment (TZ and the rest come from `env`). */
+export const spawnCli = (env: NodeJS.ProcessEnv, ...argv: string[]) => {
+  const r = spawnSync(process.execPath, ["--import", "tsx", "bin/calendar-axi.ts", ...argv], {
+    env,
+    encoding: "utf8",
+  });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+};

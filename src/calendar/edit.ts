@@ -66,7 +66,7 @@ const refuseHeld = async (deps: EditDeps, day: string, id: string, value: string
   if (there === undefined || there === value) return;
   throw new CalendarError("ID_EXISTS", `entry ${id} already exists on ${day}`, [
     `Look at it: calendar-axi show --day ${day}`,
-    "Pick a start on another day, or change the entry that is already there",
+    "Two entries cannot share an id: pick another start day, or have the owner remove one copy (day update day-<day> --unset-metadata cal.<id>)",
   ]);
 };
 
@@ -100,6 +100,53 @@ export const addEntry = async (
   return { result: "created", id, day, entry: fields };
 };
 
+/**
+ * The entry is not on --day. A move that already happened is not an error when asking for it
+ * again: if the entry sits on the day this change would put it, and nothing would differ, it is
+ * unchanged. Otherwise say where the entry is.
+ */
+const missingOnDay = async (
+  deps: EditDeps,
+  id: string,
+  day: string,
+  input: FieldInput,
+): Promise<EditResult> => {
+  const held = await holder(deps.days, id);
+  const heldDay = held?.id.replace(/^day-/, "");
+  const parsed = parseEntry(held?.metadata[keyOf(id)] ?? "");
+  if (heldDay !== undefined && parsed.ok) {
+    const fields = resolveFields(input, parsed.fields, deps.zone);
+    if (dayOfFields(fields, deps.zone) === heldDay && sameContent(parsed.fields, fields)) {
+      return { result: "unchanged", id, day: heldDay, entry: fields };
+    }
+  }
+  throw new CalendarError("NOT_FOUND", `no entry ${id} on ${day}`, [
+    heldDay === undefined
+      ? `Find it: calendar-axi show --day ${day}`
+      : `It is on ${heldDay}: calendar-axi change ${id} --day ${heldDay} ...`,
+    "Entries imported from Google (gcal.*) are read only and cannot be changed here",
+  ]);
+};
+
+/** An invalid entry can only be replaced whole: the input must make a valid entry alone. */
+const rewritten = (
+  deps: EditDeps,
+  id: string,
+  day: string,
+  input: FieldInput,
+  why: string,
+): EntryFields => {
+  try {
+    return resolveFields(input, undefined, deps.zone);
+  } catch (error) {
+    if (!(error instanceof CalendarError)) throw error;
+    throw new CalendarError("INVALID_ENTRY", `entry ${id} on ${day} is not valid: ${why}`, [
+      `Rewrite it whole: calendar-axi change ${id} --day ${day} --title <t> --start <time> [--end <time>]`,
+      error.message,
+    ]);
+  }
+};
+
 export const changeEntry = async (
   deps: EditDeps,
   id: string,
@@ -109,25 +156,16 @@ export const changeEntry = async (
   checkId(id);
   const metadata = await deps.days.read(dayIdOf(day));
   const old = metadata?.[keyOf(id)];
-  if (old === undefined) {
-    throw new CalendarError("NOT_FOUND", `no entry ${id} on ${day}`, [
-      `Find it: calendar-axi show --day ${day}`,
-      "Entries imported from Google (gcal.*) are read only and cannot be changed here",
-    ]);
-  }
+  if (old === undefined) return missingOnDay(deps, id, day, input);
   const parsed = parseEntry(old);
-  if (!parsed.ok) {
-    throw new CalendarError(
-      "INVALID_ENTRY",
-      `entry ${id} on ${day} is not valid: ${parsed.error}`,
-      ["List what is wrong: calendar-axi problems"],
-    );
-  }
-  const fields = resolveFields(input, parsed.fields, deps.zone);
-  const value = entryValue(parsed.raw, fields);
+  const fields = parsed.ok
+    ? resolveFields(input, parsed.fields, deps.zone)
+    : rewritten(deps, id, day, input, parsed.error);
+  const value = entryValue(parsed.ok ? parsed.raw : {}, fields);
   const newDay = dayOfFields(fields, deps.zone);
-  if (newDay === day && sameContent(parsed.fields, fields))
+  if (parsed.ok && newDay === day && sameContent(parsed.fields, fields)) {
     return { result: "unchanged", id, day, entry: fields };
+  }
   if (newDay === day) {
     await put(deps, newDay, id, value);
     return { result: "changed", id, day, entry: fields };

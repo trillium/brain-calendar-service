@@ -13,6 +13,7 @@
     "format": "biome check --write .",
     "type-check": "tsc --noEmit",
     "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/build-dist-package.mjs",
+    "build:check": "pnpm run build && node dist/bin/calendar-axi.js --version",
     "calendar-axi": "tsx bin/calendar-axi.ts",
     "test": "node scripts/test.mjs",
     "health": "fallow",

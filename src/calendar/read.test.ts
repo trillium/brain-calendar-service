@@ -101,4 +101,23 @@ describe("problems", () => {
     const { run } = seed();
     expect((await run("problems", "--json")).data.count).toBe(0);
   });
+
+  it("gives each kind its own true fix, none of them a loop through change", async () => {
+    const good = brainEntry("Ok", "2026-12-05T09:00:00-08:00", "2026-12-05T10:00:00-08:00");
+    const { run } = makeStore([
+      dayBead("2026-12-05", { "cal.bad": '{"title":"x"}', "cal.not-valid": good, "cal.dup": good }),
+      dayBead("2026-12-06", { "cal.dup": good }),
+    ]);
+    const { data } = await run("problems", "--json");
+    expect(data.hints).toHaveLength(3);
+    expect(data.hints.join("\n")).toContain("rewrite it whole");
+    expect(data.hints.join("\n")).toContain("--unset-metadata cal.<key>");
+    expect(data.hints.join("\n")).toContain("keep one copy");
+  });
+
+  it("reads a window's beads once", async () => {
+    const { run, calls } = seed();
+    await run("problems", "--day", "2026-12-05", "--tz", "America/Los_Angeles", "--json");
+    expect(calls().filter((c) => c.args[0] === "list")).toHaveLength(1);
+  });
 });

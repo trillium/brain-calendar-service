@@ -8,7 +8,7 @@
 import type { PeriodKind, PeriodStore } from "../../import/provision.js";
 import { type CliRunner, SERVICE_ACTOR } from "./day-store.js";
 
-class PeriodStoreError extends Error {
+export class PeriodStoreError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "PeriodStoreError";

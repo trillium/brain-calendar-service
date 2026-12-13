@@ -3,17 +3,16 @@
 
 import { encode } from "@toon-format/toon";
 import { createBeadsDayStore, DayStoreError, execCli } from "../adapters/beads/day-store.js";
-import { createBeadsPeriodStore } from "../adapters/beads/period-store.js";
-import { dayIdOf } from "../import/entries.js";
+import { createBeadsPeriodStore, PeriodStoreError } from "../adapters/beads/period-store.js";
 import type { PeriodKind } from "../import/provision.js";
 import { type FlagSpec, type ParsedArgs, parseArgs } from "./args.js";
-import { entriesOf, problemsOf } from "./core.js";
+import { type CalendarProblem, readHome, readProblems, readWindow } from "./core.js";
 import { addEntry, changeEntry, type EditDeps } from "./edit.js";
 import { badInput, CalendarError, exitCodeOf } from "./errors.js";
 import type { FieldInput } from "./fields.js";
 import { TOP_HELP, VERSION } from "./help.js";
-import { addDays, localDate, resolveZone } from "./tz.js";
-import { daysOf, windowOf } from "./window.js";
+import { localDate, resolveZone } from "./tz.js";
+import { dateOf, windowOf } from "./window.js";
 
 /** The command's name: it is the --actor on every write, so brain's audit trail shows it. */
 const ACTOR = "calendar-axi";
@@ -43,8 +42,8 @@ const storeOf = (env: NodeJS.ProcessEnv) => {
   return { days, periods };
 };
 
-const zoneOf = (args: ParsedArgs): string =>
-  resolveZone({ flag: args.values.get("tz"), sourcesFlag: args.values.get("sources") });
+const zoneOf = (args: ParsedArgs, env: NodeJS.ProcessEnv): string =>
+  resolveZone({ flag: args.values.get("tz"), sourcesFlag: args.values.get("sources"), env });
 
 const fieldInput = (args: ParsedArgs): FieldInput => {
   const minutes = args.values.get("minutes");
@@ -65,18 +64,6 @@ const fieldInput = (args: ParsedArgs): FieldInput => {
   };
 };
 
-const readWindow = async (env: Env, args: ParsedArgs, zone: string) => {
-  const g = (n: string) => args.values.get(n);
-  const window = windowOf(
-    { day: g("day"), week: g("week"), month: g("month"), from: g("from"), to: g("to") },
-    env.now(),
-    zone,
-  );
-  const { days } = storeOf(env.env);
-  const beads = await days.many(daysOf(window).map(dayIdOf));
-  return { window, entries: entriesOf(beads) };
-};
-
 const windowArgs = (argv: readonly string[]): ParsedArgs => {
   const args = parseArgs(argv, WINDOW_FLAGS);
   if (args.positional.length > 0) {
@@ -88,33 +75,43 @@ const windowArgs = (argv: readonly string[]): ParsedArgs => {
   return args;
 };
 
+const windowOfArgs = (env: Env, args: ParsedArgs, zone: string) => {
+  const g = (n: string) => args.values.get(n);
+  return windowOf(
+    { day: g("day"), week: g("week"), month: g("month"), from: g("from"), to: g("to") },
+    env.now(),
+    zone,
+  );
+};
+
 const show = async (env: Env, argv: readonly string[]) => {
   const args = windowArgs(argv);
-  const zone = zoneOf(args);
-  const { window, entries } = await readWindow(env, args, zone);
+  const zone = zoneOf(args, env.env);
+  const window = windowOfArgs(env, args, zone);
+  const entries = await readWindow(storeOf(env.env).days, window);
   return { tz: zone, from: window.from, to: window.to, entries };
+};
+
+const FIX: Readonly<Record<CalendarProblem["kind"], string>> = {
+  invalid:
+    "invalid: rewrite it whole: calendar-axi change <id> --day <day> --title <t> --start <time> [--end <time>]",
+  bad_key:
+    "bad_key: this tool cannot address the key; remove it: day update day-<day> --unset-metadata cal.<key>",
+  duplicate:
+    "duplicate: keep one copy and remove the other: day update day-<day> --unset-metadata cal.<id>",
 };
 
 const problems = async (env: Env, argv: readonly string[]) => {
   const args = windowArgs(argv);
-  const zone = zoneOf(args);
-  const { days } = storeOf(env.env);
   const scoped = ["day", "week", "month", "from", "to"].some((n) => args.values.has(n));
-  const beads = scoped
-    ? await days.many(daysOf((await readWindow(env, args, zone)).window).map(dayIdOf))
-    : await days.updatedAfter(undefined);
-  const found = problemsOf(beads);
+  const window = scoped ? windowOfArgs(env, args, zoneOf(args, env.env)) : undefined;
+  const found = await readProblems(storeOf(env.env).days, window);
+  const kinds = [...new Set(found.map((p) => p.kind))];
   return {
-    scope: scoped ? "window" : "every day bead",
+    scope: window === undefined ? "every day bead" : `${window.from}..${window.to}`,
     count: found.length,
     problems: found,
-    ...(found.length > 0
-      ? {
-          hints: [
-            "Fix one: calendar-axi change <id> --day <day> ..., or remove the extra key by hand",
-          ],
-        }
-      : {}),
+    ...(kinds.length > 0 ? { hints: kinds.map((k) => FIX[k]) } : {}),
   };
 };
 
@@ -127,14 +124,12 @@ const home = async (env: Env, argv: readonly string[]) => {
   const args = parseArgs(argv, NO_FLAGS);
   if (args.positional.length > 0)
     throw badInput(`unexpected argument ${args.positional[0]}`, ...HOME_HINT);
-  const zone = zoneOf(args);
+  const zone = zoneOf(args, env.env);
   const today = localDate(env.now(), zone);
-  const { days } = storeOf(env.env);
-  const beads = await days.many([today, addDays(today, 1)].map(dayIdOf));
   return {
     tz: zone,
     today,
-    entries: entriesOf(beads),
+    entries: await readHome(storeOf(env.env).days, today),
     commands: [
       "calendar-axi show --week today",
       "calendar-axi add --title <t> --start <YYYY-MM-DDTHH:MM> --minutes <n>",
@@ -146,7 +141,8 @@ const home = async (env: Env, argv: readonly string[]) => {
 
 const edit = async (env: Env, argv: readonly string[], kind: "add" | "change") => {
   const args = parseArgs(argv, FIELD_FLAGS);
-  const deps: EditDeps = { ...storeOf(env.env), zone: zoneOf(args) };
+  const zone = zoneOf(args, env.env);
+  const deps: EditDeps = { ...storeOf(env.env), zone };
   const input = fieldInput(args);
   if (kind === "add") {
     if (args.positional.length > 0)
@@ -157,13 +153,16 @@ const edit = async (env: Env, argv: readonly string[], kind: "add" | "change") =
   }
   const id = args.positional[0] ?? args.values.get("id");
   const day = args.values.get("day");
+  if (args.positional.length > 1) {
+    throw badInput(`unexpected argument ${args.positional[1]}`, "change takes one entry id");
+  }
   if (id === undefined || day === undefined) {
     throw badInput(
       "change needs an entry id and its day",
       "calendar-axi change <id> --day <day> ...",
     );
   }
-  return changeEntry(deps, id, day, input);
+  return changeEntry(deps, id, dateOf(day, localDate(env.now(), zone), "day"), input);
 };
 
 const run = (env: Env, command: string, rest: readonly string[]): Promise<object> => {
@@ -191,11 +190,15 @@ const failure = (error: unknown): { record: object; code: number } => {
     };
   }
   const message = error instanceof Error ? error.message : String(error);
-  const store = error instanceof DayStoreError;
+  const store = error instanceof DayStoreError || error instanceof PeriodStoreError;
   return {
     record: {
       error: { code: store ? "STORE_ERROR" : "UNKNOWN", message },
-      hints: store ? ["Check the day store CLI works: run `day list -n 1`"] : [],
+      hints: store
+        ? [
+            "Check the day store CLI works: run `day list -n 1` (and `month`, `quarter`, `year` for a new day)",
+          ]
+        : [],
     },
     code: 1,
   };

@@ -53,16 +53,23 @@ calendar-axi change <id> --day 2026-12-05 --start 2026-12-08T09:00        # move
 
 Any of `--title --start --end --minutes --description --location --all-day --timed` can change.
 An empty value (`--location ""`) clears a field. Moving only the start keeps the length. Repeating
-a change that stays on the same day answers `result: unchanged` and writes nothing. A change that
-moves the entry to another day is not repeatable by its old day: the entry has left it, so the
-repeat answers NOT_FOUND (exit 3); look under the new day with `show`. Moving onto a day that
-already holds an entry with the same id is refused (ID_EXISTS). The result's `day` is where the
+a change answers `result: unchanged` and writes nothing, also after a move (the entry is found on
+its new day). Moving onto a day that already holds an entry with the same id is refused
+(ID_EXISTS). `--day` takes YYYY-MM-DD, today, tomorrow or yesterday; if the entry is on another
+day the error hint names that day. The result's `day` is where the
 entry is now; `fromDay` is where it was.
 
 ## Problems
 
 `calendar-axi problems` lists entries that are invalid (`invalid`, `bad_key`) and ids held on two
-days (`duplicate`). The live sync skips them, so they never reach Google. Fix one with `change`.
+days (`duplicate`). The live sync skips them, so they never reach Google. Each kind has its own fix,
+printed as a hint:
+
+- `invalid`: rewrite it whole with `change <id> --day <day> --title <t> --start <time> [--end <time>]`.
+- `bad_key` (the id has characters an id cannot have): this tool cannot address it; the owner
+  removes it with `day update day-<day> --unset-metadata cal.<key>`.
+- `duplicate`: the owner keeps one copy and removes the other with `day update day-<day>
+  --unset-metadata cal.<id>`. Do not try to resolve it with `change`.
 
 ## Errors
 
@@ -73,6 +80,7 @@ Errors print `error.code`, `error.message` and `hints` (what to run instead).
 | 2 | VALIDATION_ERROR, ID_EXISTS, INVALID_ENTRY | the call was wrong; fix it as the hint says, nothing was written |
 | 3 | NOT_FOUND | no such editable entry on that day; run `show --day <day>` |
 | 1 | STORE_ERROR | the day store did not answer; retry later |
+| 1 | CONFIG_ERROR | the live sync's sources file is unreadable; pass `--tz <zone>` |
 
 ## Limits
 

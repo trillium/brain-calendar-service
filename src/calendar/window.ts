@@ -6,7 +6,7 @@ import { addDays, daysBetween, isDate, localDate } from "./tz.js";
 /** Longest window one call reads: a bead lookup puts every id on one command line. */
 const MAX_WINDOW_DAYS = 93;
 
-interface Window {
+export interface Window {
   readonly from: string;
   readonly to: string;
 }
@@ -19,7 +19,7 @@ interface WindowFlags {
   readonly to: string | undefined;
 }
 
-const dateOf = (word: string, today: string, flag: string): string => {
+export const dateOf = (word: string, today: string, flag: string): string => {
   if (word === "today") return today;
   if (word === "tomorrow") return addDays(today, 1);
   if (word === "yesterday") return addDays(today, -1);

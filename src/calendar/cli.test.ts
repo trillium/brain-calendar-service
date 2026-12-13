@@ -1,17 +1,10 @@
 // The calendar-axi process as an agent runs it: output format, exit codes, help, and that
 // it reaches only the day store CLI (a PATH with no gog or Google tool still works).
 
-import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { brainEntry, dayBead, makeStore } from "./fakes.test-helpers.js";
+import { brainEntry, dayBead, makeStore, spawnCli } from "./fakes.test-helpers.js";
 
-const spawn = (env: NodeJS.ProcessEnv, ...argv: string[]) => {
-  const r = spawnSync(process.execPath, ["--import", "tsx", "bin/calendar-axi.ts", ...argv], {
-    env: { ...env, HOME: env.PATH ? "/nonexistent" : "" },
-    encoding: "utf8",
-  });
-  return { code: r.status, out: r.stdout, err: r.stderr };
-};
+const spawn = spawnCli;
 
 const seed = () =>
   makeStore([

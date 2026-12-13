@@ -5,9 +5,11 @@
 //   cal.<id>                 authored in brain: editable, and pushed to Google by the sync
 // A bead the sync wrote and one an agent wrote are told apart by the key prefix alone.
 
-import type { DayBead } from "../import/day-store.js";
-import { KEY_PREFIX } from "../import/entries.js";
+import type { DayBead, DayBeadFeed } from "../import/day-store.js";
+import { dayIdOf, KEY_PREFIX } from "../import/entries.js";
 import { entryIdOf, parseEntry } from "../live/entry.js";
+import { addDays } from "./tz.js";
+import { daysOf, type Window } from "./window.js";
 
 const ENTRY_PREFIX = "cal.";
 const DAY_BEAD = /^day-(\d{4}-\d{2}-\d{2})$/;
@@ -26,7 +28,7 @@ interface ShownEntry {
   readonly location: string;
 }
 
-interface CalendarProblem {
+export interface CalendarProblem {
   readonly kind: "invalid" | "bad_key" | "duplicate";
   readonly day: string;
   readonly id: string;
@@ -82,7 +84,7 @@ const order = (a: ShownEntry, b: ShownEntry): number =>
  * The entries on these beads, in time order. An imported event spanning several days sits
  * on each day's bead under one key; it is listed once, on the first day it is seen.
  */
-export const entriesOf = (beads: readonly DayBead[]): ShownEntry[] => {
+const entriesOf = (beads: readonly DayBead[]): ShownEntry[] => {
   const seenImported = new Set<string>();
   const out: ShownEntry[] = [];
   const sorted = [...beads].sort((a, b) => a.id.localeCompare(b.id));
@@ -105,7 +107,7 @@ export const entriesOf = (beads: readonly DayBead[]): ShownEntry[] => {
 };
 
 /** Invalid cal.* entries, and entry ids held on more than one day. */
-export const problemsOf = (beads: readonly DayBead[]): CalendarProblem[] => {
+const problemsOf = (beads: readonly DayBead[]): CalendarProblem[] => {
   const problems: CalendarProblem[] = [];
   const daysById = new Map<string, string[]>();
   for (const bead of [...beads].sort((a, b) => a.id.localeCompare(b.id))) {
@@ -137,3 +139,22 @@ export const problemsOf = (beads: readonly DayBead[]): CalendarProblem[] => {
   }
   return problems.sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id));
 };
+
+/** What `show` answers: the entries of a window, from one read of its day beads. */
+export const readWindow = async (feed: DayBeadFeed, window: Window): Promise<ShownEntry[]> =>
+  entriesOf(await feed.many(daysOf(window).map(dayIdOf)));
+
+/** What `problems` answers: one read of the window's beads, or of every day bead. */
+export const readProblems = async (
+  feed: DayBeadFeed,
+  window: Window | undefined,
+): Promise<CalendarProblem[]> =>
+  problemsOf(
+    window === undefined
+      ? await feed.updatedAfter(undefined)
+      : await feed.many(daysOf(window).map(dayIdOf)),
+  );
+
+/** What the home view answers: today's and tomorrow's entries. */
+export const readHome = (feed: DayBeadFeed, today: string): Promise<ShownEntry[]> =>
+  readWindow(feed, { from: today, to: addDays(today, 1) });
