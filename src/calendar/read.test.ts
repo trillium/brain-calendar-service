@@ -72,6 +72,16 @@ describe("show", () => {
     expect(data.today).toBe("2026-12-05");
     expect(data.entries).toHaveLength(3);
   });
+
+  it("includes tomorrow's own entries and stops there", async () => {
+    const at = (d: string) => brainEntry("E", `${d}T09:00:00-08:00`, `${d}T10:00:00-08:00`);
+    const { run } = makeStore([
+      dayBead("2026-12-06", { "cal.tom": at("2026-12-06") }),
+      dayBead("2026-12-07", { "cal.later": at("2026-12-07") }),
+    ]);
+    const { data } = await run("--tz", "America/Los_Angeles", "--json");
+    expect(data.entries.map((e: { id: string }) => e.id)).toEqual(["tom"]);
+  });
 });
 
 describe("problems", () => {
@@ -110,9 +120,11 @@ describe("problems", () => {
     ]);
     const { data } = await run("problems", "--json");
     expect(data.hints).toHaveLength(3);
-    expect(data.hints.join("\n")).toContain("rewrite it whole");
-    expect(data.hints.join("\n")).toContain("--unset-metadata cal.<key>");
-    expect(data.hints.join("\n")).toContain("keep one copy");
+    expect(data.hints).toEqual([
+      "invalid: rewrite it whole: calendar-axi change bad --day 2026-12-05 --title <t> --start <time> [--end <time>]",
+      "duplicate: the owner keeps one copy and removes the other: day update day-2026-12-05 --unset-metadata cal.dup",
+      "bad_key: this tool cannot address the key; the owner removes it: day update day-2026-12-05 --unset-metadata cal.not-valid",
+    ]);
   });
 
   it("reads a window's beads once", async () => {

@@ -5,7 +5,7 @@ commands[5]:
   show, problems, add, change, (no command: home view)
 output:
   Default TOON reports compact agent-ergonomic state. Pass --json for structured JSON output.
-  Errors carry a code and hints; exit 2 is bad input, 3 is no such entry, 1 is a store failure.
+  Errors carry a code and hints; exit 2 is bad input, 3 is no such entry, 1 is a store or config failure.
 verbs:
   show: List entries for a day, week, month or from-to window; gcal.* rows are read only
   problems: List invalid cal.* entries and ids held on two days

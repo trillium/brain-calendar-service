@@ -92,13 +92,14 @@ const show = async (env: Env, argv: readonly string[]) => {
   return { tz: zone, from: window.from, to: window.to, entries };
 };
 
-const FIX: Readonly<Record<CalendarProblem["kind"], string>> = {
-  invalid:
-    "invalid: rewrite it whole: calendar-axi change <id> --day <day> --title <t> --start <time> [--end <time>]",
-  bad_key:
-    "bad_key: this tool cannot address the key; remove it: day update day-<day> --unset-metadata cal.<key>",
-  duplicate:
-    "duplicate: keep one copy and remove the other: day update day-<day> --unset-metadata cal.<id>",
+/** The fix for a kind, written with the first problem of that kind so it can be run as shown. */
+const FIX: Readonly<Record<CalendarProblem["kind"], (p: CalendarProblem) => string>> = {
+  invalid: (p) =>
+    `invalid: rewrite it whole: calendar-axi change ${p.id} --day ${p.day} --title <t> --start <time> [--end <time>]`,
+  bad_key: (p) =>
+    `bad_key: this tool cannot address the key; the owner removes it: day update day-${p.day} --unset-metadata cal.${p.id}`,
+  duplicate: (p) =>
+    `duplicate: the owner keeps one copy and removes the other: day update day-${p.day} --unset-metadata cal.${p.id}`,
 };
 
 const problems = async (env: Env, argv: readonly string[]) => {
@@ -106,12 +107,14 @@ const problems = async (env: Env, argv: readonly string[]) => {
   const scoped = ["day", "week", "month", "from", "to"].some((n) => args.values.has(n));
   const window = scoped ? windowOfArgs(env, args, zoneOf(args, env.env)) : undefined;
   const found = await readProblems(storeOf(env.env).days, window);
-  const kinds = [...new Set(found.map((p) => p.kind))];
+  const hints = [...new Set(found.map((p) => p.kind))].map((k) =>
+    FIX[k](found.find((p) => p.kind === k) as CalendarProblem),
+  );
   return {
     scope: window === undefined ? "every day bead" : `${window.from}..${window.to}`,
     count: found.length,
     problems: found,
-    ...(kinds.length > 0 ? { hints: kinds.map((k) => FIX[k]) } : {}),
+    ...(hints.length > 0 ? { hints } : {}),
   };
 };
 

@@ -66,7 +66,7 @@ const refuseHeld = async (deps: EditDeps, day: string, id: string, value: string
   if (there === undefined || there === value) return;
   throw new CalendarError("ID_EXISTS", `entry ${id} already exists on ${day}`, [
     `Look at it: calendar-axi show --day ${day}`,
-    "Two entries cannot share an id: pick another start day, or have the owner remove one copy (day update day-<day> --unset-metadata cal.<id>)",
+    `Two entries cannot share an id: pick another start day, or the owner removes one copy: day update day-${day} --unset-metadata cal.${id}`,
   ]);
 };
 

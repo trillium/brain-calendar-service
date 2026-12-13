@@ -253,6 +253,20 @@ describe("change", () => {
     expect(longer.data.entry.end).toBe("2026-12-27");
     const timed = await run("change", "hol", "--day", "2026-12-24", "--timed", ...LA);
     expect(timed.exitCode).toBe(2);
+    const switched = await run(
+      "change",
+      "hol",
+      "--day",
+      "2026-12-24",
+      "--timed",
+      "--start",
+      "2026-12-24T09:00",
+      ...LA,
+    );
+    expect(switched.data.entry).toMatchObject({
+      allDay: false,
+      end: "2026-12-24T10:00:00-08:00",
+    });
   });
 
   it("names the day an entry is on when --day is wrong, and still refuses a different change", async () => {
@@ -271,6 +285,24 @@ describe("change", () => {
     const today = await run("change", "dentist", "--day", "today", "--title", "x", ...LA);
     expect(today.exitCode).toBe(3);
     expect(today.data.error.message).toContain("2026-12-05");
+    const brainEntryDay = dayBead("2026-12-06", {
+      "cal.dentist": brainEntry(
+        "Dentist",
+        "2026-12-06T10:00:00-08:00",
+        "2026-12-06T11:00:00-08:00",
+      ),
+    });
+    const tomorrowStore = makeStore([dayBead("2026-12-05"), brainEntryDay]);
+    const tomorrow = await tomorrowStore.run(
+      "change",
+      "dentist",
+      "--day",
+      "tomorrow",
+      "--title",
+      "Moved",
+      ...LA,
+    );
+    expect(tomorrow.data).toMatchObject({ result: "changed", day: "2026-12-06" });
   });
 
   it("rewrites an invalid entry whole, and says how when the input is not enough", async () => {
