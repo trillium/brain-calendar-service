@@ -140,6 +140,51 @@ full resync. You can see the difference by hand. On a fresh store, step 5 report
 `"reason": "no cursor recorded yet"` twice. After step 6, run step 5 again and
 both entries are gone.
 
+## Reading and editing the calendar from a shell
+
+`calendar-axi` (see [docs/calendar-axi.md](calendar-axi.md)) works on the brain day beads and
+never calls Google. Try it only against a throwaway day store: point `BRAIN_DAY_CLI` and
+`BRAIN_MONTH_CLI`, `BRAIN_QUARTER_CLI`, `BRAIN_YEAR_CLI` at wrappers around
+`fixtures/day/fake-day.mjs` (a wrapper sets `FAKE_DAY_STORE` to a JSON file and runs
+`node fixtures/day/fake-day.mjs <kind> "$@"`). This transcript is from the built entry
+(`pnpm run build`) against such a store holding one imported three-day event:
+
+```sh
+node dist/bin/calendar-axi.js add --id dentist --title Dentist --start 2026-12-10T15:00 --minutes 45 --tz America/Los_Angeles
+```
+```
+result: created
+id: dentist
+day: 2026-12-10
+entry:
+  title: Dentist
+  start: "2026-12-10T15:00:00-08:00"
+  end: "2026-12-10T15:45:00-08:00"
+  allDay: false
+  description: ""
+  location: ""
+```
+Repeating it answers `result: unchanged` and writes nothing. Moving the start to the next day:
+```sh
+node dist/bin/calendar-axi.js change dentist --day 2026-12-10 --start 2026-12-11T09:00 --tz America/Los_Angeles
+```
+```
+result: moved
+id: dentist
+day: 2026-12-11
+fromDay: 2026-12-10
+```
+It set `cal.dentist` on `day-2026-12-11` first, then unset it on `day-2026-12-10`, both with
+`--actor calendar-axi`. A bad call prints a code and hints and exits 2:
+```
+error:
+  code: VALIDATION_ERROR
+  message: "--start next-tuesday is not a time"
+```
+**UNVERIFIED** against the real day store and the live sync (by design, nothing here wrote to
+them): that an added entry reaches Google is the live sync's behavior, shown in
+[docs/live-sync.md](live-sync.md).
+
 ## Calling one tool, on its own
 
 `mcp:call` runs exactly one tool against the real stdio server and prints its

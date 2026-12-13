@@ -5,10 +5,15 @@
   "license": "MIT",
   "description": "MCP-facing calendar and temporal-planning service; Beads/Dolt is the authoritative planning layer.",
   "packageManager": "pnpm@10.33.0",
+  "bin": {
+    "calendar-axi": "./dist/bin/calendar-axi.js"
+  },
   "scripts": {
     "lint": "biome check .",
     "format": "biome check --write .",
     "type-check": "tsc --noEmit",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/build-dist-package.mjs",
+    "calendar-axi": "tsx bin/calendar-axi.ts",
     "test": "node scripts/test.mjs",
     "health": "fallow",
     "health:audit": "fallow audit --format json",
@@ -43,6 +48,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
+    "@toon-format/toon": "^4.4.0",
     "ical.js": "^2.2.1",
     "mysql2": "^3.24.5",
     "zod": "4.6.5"
@@ -65,5 +71,11 @@
     ],
     "*.{md,mdx}": "cspell lint --no-must-find-files",
     "*.{js,ts,mjs,json}": "biome check --write --no-errors-on-unmatched"
-  }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "skills"
+  ]
 }

@@ -93,7 +93,10 @@ const list = async (run: CliRunner, filter: readonly string[]): Promise<DayBead[
   }
 };
 
-export const createBeadsDayStore = (run: CliRunner): DayStore & DayBeadFeed => ({
+export const createBeadsDayStore = (
+  run: CliRunner,
+  actor: string = SERVICE_ACTOR,
+): DayStore & DayBeadFeed => ({
   async many(dayIds) {
     if (dayIds.length === 0) return [];
     return list(run, ["--id", dayIds.map(checkId).join(",")]);
@@ -118,7 +121,7 @@ export const createBeadsDayStore = (run: CliRunner): DayStore & DayBeadFeed => (
       ...Object.entries(set).flatMap(([k, v]) => ["--set-metadata", `${k}=${v}`]),
       ...unset.flatMap((k) => ["--unset-metadata", k]),
       "--actor",
-      SERVICE_ACTOR,
+      actor,
     ];
     const result = await run(args);
     if (result.code !== 0) {
