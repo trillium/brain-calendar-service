@@ -19,6 +19,11 @@ import { daysOf, windowOf } from "./window.js";
 const ACTOR = "calendar-axi";
 
 const WINDOW_FLAGS: FlagSpec = { values: ["day", "week", "month", "from", "to"], bools: [] };
+const NO_FLAGS: FlagSpec = { values: [], bools: [] };
+const HOME_HINT = [
+  "The home view takes only --tz and --json",
+  "To look at a day, week or month run: calendar-axi show --day <date>",
+];
 const FIELD_FLAGS: FlagSpec = {
   values: ["title", "start", "end", "minutes", "description", "location", "id", "day"],
   bools: ["all-day", "timed"],
@@ -72,15 +77,26 @@ const readWindow = async (env: Env, args: ParsedArgs, zone: string) => {
   return { window, entries: entriesOf(beads) };
 };
 
-const show = async (env: Env, argv: readonly string[]) => {
+const windowArgs = (argv: readonly string[]): ParsedArgs => {
   const args = parseArgs(argv, WINDOW_FLAGS);
+  if (args.positional.length > 0) {
+    throw badInput(
+      `unexpected argument ${args.positional[0]}`,
+      "Name the window with --day, --week, --month or --from/--to",
+    );
+  }
+  return args;
+};
+
+const show = async (env: Env, argv: readonly string[]) => {
+  const args = windowArgs(argv);
   const zone = zoneOf(args);
   const { window, entries } = await readWindow(env, args, zone);
   return { tz: zone, from: window.from, to: window.to, entries };
 };
 
 const problems = async (env: Env, argv: readonly string[]) => {
-  const args = parseArgs(argv, WINDOW_FLAGS);
+  const args = windowArgs(argv);
   const zone = zoneOf(args);
   const { days } = storeOf(env.env);
   const scoped = ["day", "week", "month", "from", "to"].some((n) => args.values.has(n));
@@ -103,7 +119,14 @@ const problems = async (env: Env, argv: readonly string[]) => {
 };
 
 const home = async (env: Env, argv: readonly string[]) => {
-  const args = parseArgs(argv, WINDOW_FLAGS);
+  const stray = argv.find((a) =>
+    WINDOW_FLAGS.values.some((f) => a === `--${f}` || a.startsWith(`--${f}=`)),
+  );
+  if (stray !== undefined)
+    throw badInput(`${stray.split("=")[0]} needs the show or problems command`, ...HOME_HINT);
+  const args = parseArgs(argv, NO_FLAGS);
+  if (args.positional.length > 0)
+    throw badInput(`unexpected argument ${args.positional[0]}`, ...HOME_HINT);
   const zone = zoneOf(args);
   const today = localDate(env.now(), zone);
   const { days } = storeOf(env.env);

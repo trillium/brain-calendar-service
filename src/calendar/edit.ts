@@ -57,6 +57,19 @@ const put = async (deps: EditDeps, day: string, id: string, value: string): Prom
   await deps.days.write(dayIdOf(day), { [keyOf(id)]: value }, []);
 };
 
+/**
+ * A move must not overwrite another entry with this id. The same value already there is a
+ * move that stopped half way (new key set, old not yet removed): finishing it is safe.
+ */
+const refuseHeld = async (deps: EditDeps, day: string, id: string, value: string) => {
+  const there = (await deps.days.read(dayIdOf(day)))?.[keyOf(id)];
+  if (there === undefined || there === value) return;
+  throw new CalendarError("ID_EXISTS", `entry ${id} already exists on ${day}`, [
+    `Look at it: calendar-axi show --day ${day}`,
+    "Pick a start on another day, or change the entry that is already there",
+  ]);
+};
+
 export const addEntry = async (
   deps: EditDeps,
   input: FieldInput,
@@ -115,8 +128,12 @@ export const changeEntry = async (
   const newDay = dayOfFields(fields, deps.zone);
   if (newDay === day && sameContent(parsed.fields, fields))
     return { result: "unchanged", id, day, entry: fields };
+  if (newDay === day) {
+    await put(deps, newDay, id, value);
+    return { result: "changed", id, day, entry: fields };
+  }
+  await refuseHeld(deps, newDay, id, value);
   await put(deps, newDay, id, value);
-  if (newDay === day) return { result: "changed", id, day, entry: fields };
   await deps.days.write(dayIdOf(day), {}, [keyOf(id)]);
   return { result: "moved", id, day: newDay, fromDay: day, entry: fields };
 };

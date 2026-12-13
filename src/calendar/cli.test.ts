@@ -75,4 +75,15 @@ describe("calendar-axi process", () => {
     expect(keys.every((k) => k.startsWith("cal."))).toBe(true);
     expect(updates[0]?.args.slice(-2)).toEqual(["--actor", "calendar-axi"]);
   });
+
+  it("refuses window flags and stray words without a command, and words after show", () => {
+    const { env, calls } = seed();
+    const bare = spawn(env, "--day", "2026-12-13", "--tz", "UTC");
+    expect(bare.code).toBe(2);
+    expect(bare.out).toContain("--day needs the show or problems command");
+    expect(bare.out).toContain("calendar-axi show --day");
+    expect(spawn(env, "--tz", "UTC", "tomorrow").code).toBe(2);
+    expect(spawn(env, "show", "tomorrow", "--tz", "UTC").code).toBe(2);
+    expect(calls()).toHaveLength(0);
+  });
 });

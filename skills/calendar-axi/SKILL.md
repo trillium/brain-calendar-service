@@ -52,8 +52,11 @@ calendar-axi change <id> --day 2026-12-05 --start 2026-12-08T09:00        # move
 ```
 
 Any of `--title --start --end --minutes --description --location --all-day --timed` can change.
-An empty value (`--location ""`) clears a field. Moving only the start keeps the length. A
-repeated change answers `result: unchanged` and writes nothing. The result's `day` is where the
+An empty value (`--location ""`) clears a field. Moving only the start keeps the length. Repeating
+a change that stays on the same day answers `result: unchanged` and writes nothing. A change that
+moves the entry to another day is not repeatable by its old day: the entry has left it, so the
+repeat answers NOT_FOUND (exit 3); look under the new day with `show`. Moving onto a day that
+already holds an entry with the same id is refused (ID_EXISTS). The result's `day` is where the
 entry is now; `fromDay` is where it was.
 
 ## Problems

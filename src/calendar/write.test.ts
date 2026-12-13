@@ -172,6 +172,36 @@ describe("change", () => {
     expect(Object.keys(beads()["day-2026-12-06"]?.metadata ?? {})).toEqual(["cal.dentist"]);
   });
 
+  const move = ["change", "dentist", "--day", "2026-12-05", "--start", "2026-12-06T09:00", ...LA];
+
+  it("refuses a move onto a day that already holds the id, writing nothing", async () => {
+    const other = brainEntry("Other", "2026-12-06T10:00:00-08:00", "2026-12-06T11:00:00-08:00");
+    const { run, beads, writes } = makeStore([
+      dayBead("2026-12-05", { "cal.dentist": original }),
+      dayBead("2026-12-06", { "cal.dentist": other }),
+    ]);
+    const clash = await run(...move);
+    expect(clash.exitCode).toBe(2);
+    expect(clash.data.error.code).toBe("ID_EXISTS");
+    expect(writes()).toHaveLength(0);
+    expect(beads()["day-2026-12-06"]?.metadata["cal.dentist"]).toBe(other);
+    expect(beads()["day-2026-12-05"]?.metadata["cal.dentist"]).toBe(original);
+  });
+
+  it("finishes a move that stopped after the new key was set, and a repeat is not found", async () => {
+    const first = seed();
+    await first.run(...move);
+    const movedValue = first.beads()["day-2026-12-06"]?.metadata["cal.dentist"] ?? "";
+    const half = makeStore([
+      dayBead("2026-12-05", { "cal.dentist": original }),
+      dayBead("2026-12-06", { "cal.dentist": movedValue }),
+    ]);
+    expect((await half.run(...move)).data.result).toBe("moved");
+    expect(half.beads()["day-2026-12-05"]?.metadata["cal.dentist"]).toBeUndefined();
+    expect(half.beads()["day-2026-12-06"]?.metadata["cal.dentist"]).toBe(movedValue);
+    expect((await half.run(...move)).exitCode).toBe(3);
+  });
+
   it("edits the title and clears the location, and a repeat writes nothing", async () => {
     const { run, writes } = seed();
     const args = [
