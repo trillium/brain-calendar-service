@@ -8,7 +8,7 @@
 import type { PeriodKind, PeriodStore } from "../../import/provision.js";
 import { type CliRunner, SERVICE_ACTOR } from "./day-store.js";
 
-class PeriodStoreError extends Error {
+export class PeriodStoreError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "PeriodStoreError";
@@ -23,6 +23,7 @@ const idsOf = (stdout: string): Set<string> => {
 
 export const createBeadsPeriodStore = (
   runnerFor: (kind: PeriodKind) => CliRunner,
+  actor: string = SERVICE_ACTOR,
 ): PeriodStore => ({
   async existing(kind, ids) {
     if (ids.length === 0) return new Set();
@@ -45,7 +46,7 @@ export const createBeadsPeriodStore = (
     }
   },
   async create(bead) {
-    const args = ["create", "--date", bead.date, "--title", bead.title, "--actor", SERVICE_ACTOR];
+    const args = ["create", "--date", bead.date, "--title", bead.title, "--actor", actor];
     if (bead.parent !== undefined) args.push("--deps", `parent-child:${bead.parent}`);
     const result = await runnerFor(bead.kind)([...args, "--silent"]);
     if (result.code !== 0) {

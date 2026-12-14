@@ -13,6 +13,8 @@ tool surface and a push/pull sync round. What stands between this and a live ser
 - Run it yourself, and what it does not yet do: `docs/running-by-hand.md`
 - Google calendars into brain day beads, and the write allowlist: `docs/calendar-import.md`
 - The always-on two-way sync between day beads and Google: `docs/live-sync.md`
+- Agents read and edit the calendar from a shell with `calendar-axi` (day beads, never Google):
+  `docs/calendar-axi.md`, and the agent-facing guide `skills/calendar-axi/SKILL.md`
 
 ## Read this first
 

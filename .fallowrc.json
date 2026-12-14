@@ -34,6 +34,8 @@
     "scripts/*.sh",
     "src/mcp/entry.ts",
     "src/mcp/http-entry.ts",
+    "bin/calendar-axi.ts",
+    "fixtures/day/fake-day.mjs",
     "fixtures/gog/fake-gog.mjs"
   ]
 }

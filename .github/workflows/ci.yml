@@ -75,3 +75,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run type-check
+      # The nix-built calendar-axi runs from dist/ as plain Node ESM, which type-check (bundler
+      # resolution) does not prove: build it and load its whole import graph.
+      - run: pnpm run build:check
