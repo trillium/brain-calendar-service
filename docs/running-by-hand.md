@@ -445,7 +445,7 @@ hand.
 In order, and none of them are a task for this document:
 
 1. ~~Fix `list_changes` (L2).~~ Done.
-2. ~~Give the tools a real store (L1).~~ Done: the tools read and write Dolt.
+2. ~~Give the tools a real store (L1).~~ Done, then replaced: the tools read and write day beads, not Dolt.
 3. ~~Build the push apply path (L3).~~ Done against the fake gog, with the pull half.
 4. ~~Log gog in for a test calendar and verify the provider live (L4).~~ Done.
 5. Only then point it at a calendar a human has named, and soak it. Still a human

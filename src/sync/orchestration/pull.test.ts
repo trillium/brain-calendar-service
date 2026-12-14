@@ -12,13 +12,16 @@ import {
   type RegisteredCalendar,
   registerCalendar,
 } from "../../adapters/dolt/calendar-registry.js";
-import { createDoltStore } from "../../adapters/dolt/commit-store.js";
+import {
+  createDoltStore,
+  createTestDatabase,
+  type Store,
+  type TestDatabase,
+} from "../../adapters/dolt/commit-store.test-helpers.js";
 import { config } from "../../adapters/dolt/config.mjs";
 import { createGogProvider } from "../../adapters/gog/provider.js";
 import { execRunner, recordingRunner } from "../../adapters/gog/runner.js";
 import type { CalendarProvider } from "../../adapters/provider.js";
-import type { Store } from "../../mcp/store.js";
-import { createTestDatabase, type TestDatabase } from "../../mcp/test-db.js";
 import { DENY_ALL, type WriteAllowlist } from "../loop/allowlist.js";
 import { type ApplyResult, applyPlan, pushPolicy } from "./apply.js";
 import { buildSyncPlan, SOURCE_DATABASE } from "./plan.js";

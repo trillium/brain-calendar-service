@@ -10,10 +10,16 @@
 import { z } from "zod";
 import { problemsReport, readProblems, showReport } from "../calendar/core.js";
 import { addEntry, changeEntry, type EditDeps } from "../calendar/edit.js";
-import { badInput } from "../calendar/errors.js";
 import type { FieldInput } from "../calendar/fields.js";
-import { localDate, resolveZone } from "../calendar/tz.js";
-import { dateOf, type Window, windowOf } from "../calendar/window.js";
+import {
+  changeDay,
+  minutesOf,
+  refuseAddDay,
+  refuseUnknown,
+  zoneForProblems,
+} from "../calendar/request.js";
+import { resolveZone } from "../calendar/tz.js";
+import { type Window, windowOf } from "../calendar/window.js";
 
 export interface CalendarSession {
   readonly env: NodeJS.ProcessEnv;
@@ -59,14 +65,11 @@ const windowOfArgs = (session: CalendarSession, input: WindowArgs, zone: string)
   );
 
 const fieldsOf = (input: FieldArgs): FieldInput => {
-  if (input.minutes !== undefined && input.minutes > 999_999) {
-    throw badInput(`--minutes ${input.minutes} is not a whole number of minutes`);
-  }
   return {
     title: input.title,
     start: input.start,
     end: input.end,
-    minutes: input.minutes,
+    minutes: minutesOf(input.minutes),
     allDay: input.allDay,
     description: input.description,
     location: input.location,
@@ -82,30 +85,27 @@ const calendarProblems = async (session: CalendarSession, input: WindowArgs) => 
   const scoped = [input.day, input.week, input.month, input.from, input.to].some(
     (value) => value !== undefined,
   );
-  // Same as the command: an unscoped call must not read the sources file.
-  const zone = scoped ? zoneOf(session, input.tz) : "UTC";
+  const zone = zoneForProblems(scoped, () => zoneOf(session, input.tz));
   const window = scoped ? windowOfArgs(session, input, zone) : undefined;
   return problemsReport(await readProblems(session.open(zone).days, window), window);
 };
 
 const calendarAdd = async (session: CalendarSession, input: FieldArgs) => {
-  if (input.day !== undefined) {
-    throw badInput("add has no --day", "Give --start; the day follows it");
-  }
+  refuseAddDay(input.day !== undefined);
   const zone = zoneOf(session, input.tz);
   return addEntry(session.open(zone), fieldsOf(input), input.id);
 };
 
-const calendarChange = async (session: CalendarSession, input: FieldArgs) => {
-  if (input.id === undefined || input.day === undefined) {
-    throw badInput(
-      "change needs an entry id and its day",
-      "calendar-axi change <id> --day <day> ...",
-    );
-  }
+const ChangeInput = Fields.extend({ id: z.string().min(1), day: z.string().min(1) });
+
+const calendarChange = async (session: CalendarSession, input: z.infer<typeof ChangeInput>) => {
   const zone = zoneOf(session, input.tz);
-  const day = dateOf(input.day, localDate(session.now(), zone), "day");
-  return changeEntry(session.open(zone), input.id, day, fieldsOf(input));
+  return changeEntry(
+    session.open(zone),
+    input.id,
+    changeDay(input.day, session.now(), zone),
+    fieldsOf(input),
+  );
 };
 
 export const TOOLS = [
@@ -131,7 +131,7 @@ export const TOOLS = [
   {
     name: "calendar_change",
     description: "Edit an entry by id and the day it is on. Moving the start keeps its length.",
-    schema: Fields.extend({ id: z.string().min(1), day: z.string().min(1) }),
+    schema: ChangeInput,
     run: calendarChange,
   },
 ] as const;
@@ -163,6 +163,15 @@ export const dispatch = async (
       `Unknown tool "${name}". The surface is fixed; this is a bug, not a user error.`,
     );
   }
-  const input = tool.schema.parse(args);
-  return tool.run(session, input);
+  refuseUnknown(args, Object.keys(tool.schema.shape));
+  switch (tool.name) {
+    case "calendar_read":
+      return calendarRead(session, WindowInput.parse(args));
+    case "calendar_problems":
+      return calendarProblems(session, WindowInput.parse(args));
+    case "calendar_add":
+      return calendarAdd(session, Fields.parse(args));
+    case "calendar_change":
+      return calendarChange(session, ChangeInput.parse(args));
+  }
 };

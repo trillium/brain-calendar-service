@@ -83,14 +83,22 @@ describe("reads", () => {
     expect(mcp).toEqual(cli.data);
   });
 
-  it("returns the same problems record, including an empty window", async () => {
-    const { env, run } = seed();
+  it("returns the same problems record, including the fix hint", async () => {
+    const { env, run } = makeStore([dayBead("2026-12-13", { "cal.broken": "not json" })]);
     const cli = await run("problems", "--day", "2026-12-13", "--tz", TZ, "--json");
     const mcp = await dispatch(sessionOf(env), "calendar_problems", {
       day: "2026-12-13",
       tz: TZ,
     });
-    expect(cli.data).toEqual({ scope: "2026-12-13..2026-12-13", count: 0, problems: [] });
+    expect(cli.data).toEqual({
+      scope: "2026-12-13..2026-12-13",
+      count: 1,
+      problems: [{ kind: "invalid", day: "2026-12-13", id: "broken", detail: "value is not JSON" }],
+      hints: [
+        "invalid: rewrite it whole: calendar-axi change broken --day 2026-12-13 " +
+          "--title <t> --start <time> [--end <time>]",
+      ],
+    });
     expect(mcp).toEqual(cli.data);
   });
 

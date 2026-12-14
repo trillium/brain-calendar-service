@@ -95,6 +95,19 @@ if (store.beads()["day-2026-12-13"]?.metadata["cal.standup"] !== undefined) {
   failures.push("the old day still holds the entry");
 }
 
+const refused = await client.callTool({
+  name: "calendar_add",
+  arguments: { tz: "UTC", title: "Nope", start: "2026-12-13T09:00:00Z", duration: 45 },
+});
+const refusedRecord = parse(refused);
+const refusedError = refusedRecord.error as { code?: string; message?: string } | undefined;
+if (refused.isError !== true || refusedError?.code !== "VALIDATION_ERROR") {
+  failures.push(`unknown argument was not refused: ${JSON.stringify(refusedRecord)}`);
+}
+if (store.beads()["day-2026-12-13"]?.metadata["cal.nope"] !== undefined) {
+  failures.push("an unknown argument wrote an entry");
+}
+
 await client.close();
 
 console.log("mcp:smoke");

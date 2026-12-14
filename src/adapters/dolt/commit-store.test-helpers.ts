@@ -1,22 +1,44 @@
-// The Dolt-backed Store sync tests write through. The MCP tools do not use it.
-//
-// Periods live in calendar_period, links in calendar_binding, quarantine in
-// calendar_conflict. A commitment is a day-grain period whose linked_bead_id is
-// its name, which is how the tools have always addressed one (beadId is the
-// summary). Every write is committed to Dolt history, because change detection
-// diffs history from the sync cursor and an uncommitted write is invisible to it.
-
-import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { createPool } from "mysql2/promise";
-import {
-  type LinkRequest,
-  type PeriodRecord,
-  type QuarantinedConflict,
-  type Store,
-  StoreConflict,
-} from "../../mcp/store.js";
+// Sync tests seed Dolt through this helper. The MCP tools do not use it.
+import { randomBytes } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
+import { createConnection, createPool } from "mysql2/promise";
 import { calendarIdFromAlias } from "./calendar-id.js";
-import { config } from "./config.mjs";
+import { config, ROOT } from "./config.mjs";
+
+export interface PeriodRecord {
+  grain: "day" | "week" | "month";
+  startUtc: string;
+  endUtc: string;
+  summary: string;
+}
+
+export interface QuarantinedConflict {
+  beadId: string | null;
+  externalUid: string | null;
+  reason: string;
+}
+export interface LinkRequest {
+  beadId: string;
+  calendarId: string;
+  externalUid: string;
+}
+
+export class StoreConflict extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StoreConflict";
+  }
+}
+
+export interface Store {
+  addPeriods(periods: readonly PeriodRecord[]): Promise<void>;
+  movePeriod(beadId: string, newStartUtc: string): Promise<PeriodRecord | null>;
+  link(request: LinkRequest): Promise<void>;
+  quarantined(): Promise<QuarantinedConflict[]>;
+  close(): Promise<void>;
+}
 
 const ER_DUP_ENTRY = 1062;
 
@@ -51,11 +73,8 @@ const isDuplicate = (error: unknown): boolean =>
 
 export const createDoltStore = (database: string = config.database): Store => {
   const pool: Pool = createPool({ ...config, database, connectionLimit: 4, dateStrings: true });
-  // One writer at a time: a write is a SQL transaction followed by a Dolt commit,
-  // and two interleaved would commit each other's staged rows.
-  let writes: Promise<unknown> = Promise.resolve();
+  let writes: Promise<unknown> = Promise.resolve(); // one writer, or commits mix
 
-  /** Run `body` in a SQL transaction, then commit what it staged to Dolt history. */
   const write = <T>(message: string, work: (conn: PoolConnection) => Promise<T>): Promise<T> => {
     const run = async (): Promise<T> => {
       const conn = await pool.getConnection();
@@ -82,28 +101,6 @@ export const createDoltStore = (database: string = config.database): Store => {
   };
 
   return {
-    periodsBetween: async (fromUtc: string, toUtc: string): Promise<PeriodRecord[]> => {
-      const [rows] = await pool.query<PeriodRow[]>(
-        `SELECT grain, period_start_utc, period_end_utc, linked_bead_id, attributes_json
-         FROM calendar_period
-        WHERE period_start_utc >= ? AND period_start_utc < ?
-        ORDER BY period_start_utc, id`,
-        [toSql(fromUtc), toSql(toUtc)],
-      );
-      return rows.map(toRecord);
-    },
-
-    listPeriods: async (beadId?: string): Promise<PeriodRecord[]> => {
-      const [rows] = await pool.query<PeriodRow[]>(
-        `SELECT grain, period_start_utc, period_end_utc, linked_bead_id, attributes_json
-         FROM calendar_period
-        WHERE (? IS NULL OR linked_bead_id = ?)
-        ORDER BY period_start_utc, id`,
-        [beadId ?? null, beadId ?? null],
-      );
-      return rows.map(toRecord);
-    },
-
     addPeriods: (periods: readonly PeriodRecord[]): Promise<void> => {
       return write(`mcp: propose ${periods.length} period(s)`, async (conn) => {
         for (const p of periods) {
@@ -139,7 +136,6 @@ export const createDoltStore = (database: string = config.database): Store => {
         return undefined;
       });
     },
-
     movePeriod: (beadId: string, newStartUtc: string): Promise<PeriodRecord | null> => {
       return write(`mcp: move ${beadId}`, async (conn) => {
         const [found] = await conn.query<(PeriodRow & { id: number })[]>(
@@ -170,19 +166,18 @@ export const createDoltStore = (database: string = config.database): Store => {
         };
       });
     },
-
     link: (request: LinkRequest): Promise<void> => {
       const calendarId = calendarIdFromAlias(request.calendarId);
       return write(`mcp: link ${request.beadId}`, async (conn) => {
         const [existing] = await conn.query<RowDataPacket[]>(
-          "SELECT external_uid FROM calendar_binding WHERE bead_id = ? AND calendar_id = ? FOR UPDATE",
+          "SELECT external_uid FROM calendar_binding WHERE bead_id=? AND calendar_id=? FOR UPDATE",
           [request.beadId, calendarId],
         );
         const current = existing[0]?.external_uid as string | undefined;
         if (current === request.externalUid) return;
         if (current !== undefined) {
           throw new StoreConflict(
-            `${request.beadId} is already linked to ${current} on ${request.calendarId}; unlink first`,
+            `${request.beadId} already links ${current} on ${request.calendarId}`,
           );
         }
         try {
@@ -200,21 +195,9 @@ export const createDoltStore = (database: string = config.database): Store => {
         }
       });
     },
-
-    unlink: (beadId: string, calendarId: string): Promise<boolean> => {
-      const id = calendarIdFromAlias(calendarId);
-      return write(`mcp: unlink ${beadId}`, async (conn) => {
-        const [result] = await conn.query<ResultSetHeader>(
-          "DELETE FROM calendar_binding WHERE bead_id = ? AND calendar_id = ?",
-          [beadId, id],
-        );
-        return result.affectedRows > 0;
-      });
-    },
-
     quarantined: async (): Promise<QuarantinedConflict[]> => {
       const [rows] = await pool.query<RowDataPacket[]>(
-        "SELECT bead_id, external_uid, reason FROM calendar_conflict WHERE resolved = 0 ORDER BY id",
+        "SELECT bead_id, external_uid, reason FROM calendar_conflict WHERE resolved=0 ORDER BY id",
       );
       return rows.map((r) => ({
         beadId: (r.bead_id as string | null) ?? null,
@@ -222,10 +205,45 @@ export const createDoltStore = (database: string = config.database): Store => {
         reason: r.reason as string,
       }));
     },
-
     close: async (): Promise<void> => {
       await writes.catch(() => undefined);
       await pool.end();
     },
   };
 };
+
+export interface TestDatabase {
+  readonly name: string;
+  drop(): Promise<void>;
+}
+
+const { host, port, user, password } = config;
+const server = { host, port, user, password };
+
+export const createTestDatabase = async (): Promise<TestDatabase> => {
+  const name = `mcp_test_${process.pid}_${randomBytes(3).toString("hex")}`;
+  const conn = await createConnection({ ...server, multipleStatements: true });
+  try {
+    await conn.query(`CREATE DATABASE \`${name}\``);
+    await conn.query(`USE \`${name}\``);
+    const dir = join(ROOT, "migrations");
+    const files = readdirSync(dir)
+      .filter((f) => f.endsWith(".sql"))
+      .sort();
+    for (const file of files) await conn.query(readFileSync(join(dir, file), "utf8"));
+  } finally {
+    await conn.end();
+  }
+  const drop = async () => {
+    const c = await createConnection(server);
+    try {
+      await c.query(`DROP DATABASE IF EXISTS \`${name}\``);
+    } finally {
+      await c.end();
+    }
+  };
+  return { name, drop };
+};
+
+export const openDirect = (database: string) =>
+  createConnection({ ...config, database, dateStrings: true });

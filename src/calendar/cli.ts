@@ -10,9 +10,10 @@ import { addEntry, changeEntry, type EditDeps } from "./edit.js";
 import { badInput, CalendarError, exitCodeOf } from "./errors.js";
 import type { FieldInput } from "./fields.js";
 import { TOP_HELP, VERSION } from "./help.js";
+import { changeDay, minutesOf, refuseAddDay, zoneForProblems } from "./request.js";
 import { openCalendar } from "./session.js";
 import { localDate, resolveZone } from "./tz.js";
-import { dateOf, windowOf } from "./window.js";
+import { windowOf } from "./window.js";
 
 const WINDOW_FLAGS: FlagSpec = { values: ["day", "week", "month", "from", "to"], bools: [] };
 const NO_FLAGS: FlagSpec = { values: [], bools: [] };
@@ -34,10 +35,7 @@ const zoneOf = (args: ParsedArgs, env: NodeJS.ProcessEnv): string =>
   resolveZone({ flag: args.values.get("tz"), sourcesFlag: args.values.get("sources"), env });
 
 const fieldInput = (args: ParsedArgs): FieldInput => {
-  const minutes = args.values.get("minutes");
-  if (minutes !== undefined && !/^[1-9]\d{0,5}$/.test(minutes)) {
-    throw badInput(`--minutes ${minutes} is not a whole number of minutes`);
-  }
+  const minutes = minutesOf(args.values.get("minutes"));
   if (args.bools.has("all-day") && args.bools.has("timed")) {
     throw badInput("--all-day and --timed contradict each other");
   }
@@ -45,7 +43,7 @@ const fieldInput = (args: ParsedArgs): FieldInput => {
     title: args.values.get("title"),
     start: args.values.get("start"),
     end: args.values.get("end"),
-    minutes: minutes === undefined ? undefined : Number(minutes),
+    minutes,
     allDay: args.bools.has("all-day") ? true : args.bools.has("timed") ? false : undefined,
     description: args.values.get("description"),
     location: args.values.get("location"),
@@ -82,9 +80,7 @@ const show = async (env: Env, argv: readonly string[]) => {
 const problems = async (env: Env, argv: readonly string[]) => {
   const args = windowArgs(argv);
   const scoped = ["day", "week", "month", "from", "to"].some((n) => args.values.has(n));
-  // An unscoped problems reads every day bead and names no time, so a broken sources
-  // file must not fail it. The zone handed to openCalendar is unused on that path.
-  const zone = scoped ? zoneOf(args, env.env) : "UTC";
+  const zone = zoneForProblems(scoped, () => zoneOf(args, env.env));
   const window = scoped ? windowOfArgs(env, args, zone) : undefined;
   return problemsReport(await readProblems(openCalendar(env.env, zone).days, window), window);
 };
@@ -121,8 +117,7 @@ const edit = async (env: Env, argv: readonly string[], kind: "add" | "change") =
   if (kind === "add") {
     if (args.positional.length > 0)
       throw badInput("add takes flags only", "Use --title and --start");
-    if (args.values.has("day"))
-      throw badInput("add has no --day", "Give --start; the day follows it");
+    refuseAddDay(args.values.has("day"));
     return addEntry(deps, input, args.values.get("id"));
   }
   const id = args.positional[0] ?? args.values.get("id");
@@ -136,7 +131,7 @@ const edit = async (env: Env, argv: readonly string[], kind: "add" | "change") =
       "calendar-axi change <id> --day <day> ...",
     );
   }
-  return changeEntry(deps, id, dateOf(day, localDate(env.now(), zone), "day"), input);
+  return changeEntry(deps, id, changeDay(day, env.now(), zone), input);
 };
 
 const run = (env: Env, command: string, rest: readonly string[]): Promise<object> => {

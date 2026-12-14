@@ -11,12 +11,15 @@ import {
   type RegisteredCalendar,
   registerCalendar,
 } from "../../adapters/dolt/calendar-registry.js";
-import { createDoltStore } from "../../adapters/dolt/commit-store.js";
+import {
+  createDoltStore,
+  createTestDatabase,
+  type Store,
+  type TestDatabase,
+} from "../../adapters/dolt/commit-store.test-helpers.js";
 import { config } from "../../adapters/dolt/config.mjs";
 import { createGogProvider } from "../../adapters/gog/provider.js";
 import type { CalendarProvider } from "../../adapters/provider.js";
-import type { Store } from "../../mcp/store.js";
-import { createTestDatabase, type TestDatabase } from "../../mcp/test-db.js";
 import { PolicyViolation } from "../loop/policy.js";
 import { type ApplyResult, applyPlan, pushPolicy } from "./apply.js";
 import { MARKER_KEY, OWNER_KEY } from "./apply-draft.js";

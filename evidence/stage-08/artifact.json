@@ -6,30 +6,23 @@
     "transport": "stdio, child process",
     "steps": [
       "initialize",
-      "tools/list (7 tools)",
+      "tools/list (4 tools)",
       "read tool with arguments",
       "write tool with arguments",
       "read-after-write",
-      "quarantine read declares no automatic exit"
+      "change moves the bead",
+      "an unknown argument is refused and writes nothing"
     ],
     "result": "PASS"
   },
-  "tools": [
-    "query_period",
-    "propose_day",
-    "move_commitment",
-    "link_external",
-    "unlink_external",
-    "list_changes",
-    "list_quarantined"
-  ],
-  "boundary": "tools import from domain/ only; no adapter is reachable from the MCP layer",
-  "validation": "Zod at every tool boundary; a malformed argument is rejected, never coerced",
+  "tools": ["calendar_read", "calendar_problems", "calendar_add", "calendar_change"],
+  "boundary": "tools call the calendar core; no Dolt adapter is reachable from the MCP layer",
+  "validation": "Zod at every tool boundary; an unknown argument is refused with the command's error record and writes nothing",
   "sdkPin": "@modelcontextprotocol/sdk 1.32.1 (exact) + zod 4.6.5",
-  "registrationFormFinding": "tool(name, description, zodRawShape, cb) binds arguments; tool(name, description, cb) and registerTool(name, {inputSchema}, cb) publish an EMPTY schema and deliver NO arguments, while type-checking. Verified at Zod 4.6.5 and Zod 3.25.76 and at SDK 1.25.3 through 1.32.1, so it is the registration form, not the version.",
+  "registrationFormFinding": "tool(name, description, zodRawShape, cb) binds arguments; tool(name, description, cb) and registerTool(name, {inputSchema}, cb) publish an EMPTY schema and deliver NO arguments, while type-checking. Verified at Zod 4.6.5 and Zod 3.25.76 and at SDK 1.25.3 through 1.32.1, so it is the registration form, not the version. The registered schema is then replaced with a passthrough object so an unknown key reaches the handler instead of being stripped.",
   "tests": {
-    "files": ["src/mcp/tools.test.ts"],
-    "total": 93,
+    "files": ["src/mcp/calendar-tools.test.ts", "src/mcp/refusal.test.ts", "src/mcp/http.test.ts"],
+    "total": 17,
     "orderIndependent": true
   }
 }
