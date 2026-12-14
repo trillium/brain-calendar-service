@@ -97,7 +97,7 @@ if (store.beads()["day-2026-12-13"]?.metadata["cal.standup"] !== undefined) {
 
 const refused = await client.callTool({
   name: "calendar_add",
-  arguments: { tz: "UTC", title: "Nope", start: "2026-12-13T09:00:00Z", duration: 45 },
+  arguments: { id: "nope", tz: "UTC", title: "Nope", start: "2026-12-13T09:00:00Z", duration: 45 },
 });
 const refusedRecord = parse(refused);
 const refusedError = refusedRecord.error as { code?: string; message?: string } | undefined;
