@@ -7,7 +7,7 @@ import {
   registerCalendar,
   resolveCalendar,
 } from "./calendar-registry.js";
-import { createTestDatabase, openDirect, type TestDatabase } from "./commit-store.test-helpers.js";
+import { createTestDatabase, openDirect, type TestDatabase } from "./dolt-test-db.test-helpers.js";
 
 let db: TestDatabase;
 let conn: Connection;
