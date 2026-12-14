@@ -52,6 +52,26 @@ const holder = async (days: DayBeadFeed, id: string) => {
   return beads.find((b) => keyOf(id) in b.metadata);
 };
 
+/**
+ * A plain add has no id to repeat, so a retry (a timed-out day update may have landed) would
+ * add a second copy. The same content already on the start day is that retry: answer with its id.
+ * Someone who really wants an identical twin passes their own --id.
+ */
+const sameEntryOnDay = async (
+  deps: EditDeps,
+  day: string,
+  fields: EntryFields,
+): Promise<string | undefined> => {
+  const metadata = (await deps.days.read(dayIdOf(day))) ?? {};
+  for (const [key, value] of Object.entries(metadata)) {
+    const id = entryIdOf(key);
+    if (id === undefined) continue;
+    const parsed = parseEntry(value);
+    if (parsed.ok && sameContent(parsed.fields, fields)) return id;
+  }
+  return undefined;
+};
+
 const put = async (deps: EditDeps, day: string, id: string, value: string): Promise<void> => {
   await provisionDays(deps.periods, [day]);
   await deps.days.write(dayIdOf(day), { [keyOf(id)]: value }, []);
@@ -79,6 +99,8 @@ export const addEntry = async (
   const day = dayOfFields(fields, deps.zone);
   const value = entryValue({}, fields);
   if (wantedId === undefined) {
+    const twin = await sameEntryOnDay(deps, day, fields);
+    if (twin !== undefined) return { result: "unchanged", id: twin, day, entry: fields };
     const id = mintId();
     await put(deps, day, id, value);
     return { result: "created", id, day, entry: fields };

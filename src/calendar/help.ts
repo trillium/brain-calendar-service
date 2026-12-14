@@ -9,7 +9,7 @@ output:
 verbs:
   show: List entries for a day, week, month or from-to window; gcal.* rows are read only
   problems: List invalid cal.* entries and ids held on two days
-  add: Add an entry (cal.<id>) on its start day; mints the id unless --id is given
+  add: Add an entry (cal.<id>) on its start day; mints the id unless --id is given; a repeat of the same entry answers unchanged
   change: Edit an entry by id and the day it is on; moving the start keeps its length
 flags[16]:
   --day <date>, --week <date>, --month <YYYY-MM>, --from <date>, --to <date>,

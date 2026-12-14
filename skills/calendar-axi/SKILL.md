@@ -40,8 +40,10 @@ calendar-axi add --title "Holiday" --all-day --start 2026-12-24 --end 2026-12-26
 - Without `--end` or `--minutes`, a timed entry lasts 60 minutes and an all-day entry one day.
 - An all-day `--end` is exclusive, as in Google: one day on the 24th ends on the 25th.
 - The result gives the new `id` and `day`. Keep both: `change` needs them.
-- To make a retry safe, pass your own `--id` (letters, digits, `_`): repeating the same add
-  answers `result: unchanged`; the same id with different content is an error.
+- Repeating an add is safe: when the start day already holds an entry with the same content, the
+  answer is `result: unchanged` with that entry's id and nothing is written. For a deliberate
+  identical twin, pass your own `--id` (letters, digits, `_`). With `--id`, the same id and content
+  is `unchanged`; the same id with different content is an error.
 
 ## Change
 

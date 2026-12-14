@@ -31,7 +31,7 @@ before it is written.
 | `change <id> --day <day>` | any field; moving only the start keeps the length; a new start day sets the new key first, then removes the old one |
 
 Output is TOON; `--json` gives JSON. Errors carry `code` and `hints`. Exit 2 is bad input, 3 is
-no such entry, 1 is a store or config failure. Repeating an `add --id` or a `change` answers
+no such entry, 1 is a store or config failure. Repeating an `add` (the start day already holds the same content, with or without `--id`) or a `change` answers
 `result: unchanged` and writes nothing, including a repeated move (the entry is looked up on its
 new day). A move onto a day that already holds the same id is refused with ID_EXISTS, unless that
 day's copy is already the moved value (a half-finished move), which the repeat completes. An invalid

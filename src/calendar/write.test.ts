@@ -85,6 +85,31 @@ describe("add", () => {
     expect(writes()).toHaveLength(1);
   });
 
+  it("answers a repeated plain add with the existing id and writes nothing", async () => {
+    const { run, writes } = makeStore([dayBead("2026-12-05")]);
+    const add = (start: string) => run("add", "--title", "Dentist", "--start", start, ...LA);
+    const first = await add("2026-12-05T15:00");
+    expect(first.data.result).toBe("created");
+    const again = await add("2026-12-05T15:00");
+    expect(again.data.result).toBe("unchanged");
+    expect(again.data.id).toBe(first.data.id);
+    expect(writes()).toHaveLength(1);
+    const later = await add("2026-12-05T16:00");
+    expect(later.data.result).toBe("created");
+    expect(later.data.id).not.toBe(first.data.id);
+    const twin = await run(
+      "add",
+      "--id",
+      "twin",
+      "--title",
+      "Dentist",
+      "--start",
+      "2026-12-05T15:00",
+      ...LA,
+    );
+    expect(twin.data.result).toBe("created");
+  });
+
   it("writes nothing for invalid input and exits 2 with a fix hint", async () => {
     const { run, writes } = makeStore([dayBead("2026-12-05")]);
     const cases = [
