@@ -1,34 +1,35 @@
 // The auth claim, proven over a real socket: an unauthenticated request never
-// reaches a tool, and an authenticated one does and persists to Dolt.
+// reaches a tool. An authenticated write lands in the throwaway day store, not Dolt.
 
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDoltStore } from "../adapters/dolt/mcp-store.js";
+import { makeStore } from "../calendar/fakes.test-helpers.js";
+import { openCalendar } from "../calendar/session.js";
 import { createMcpHttpServer } from "./http.js";
-import type { Store } from "./store.js";
-import { createTestDatabase, type TestDatabase } from "./test-db.js";
 
 const TOKEN = "c".repeat(64);
 
-let db: TestDatabase;
-let store: Store;
+const day = makeStore();
 let server: ReturnType<typeof createMcpHttpServer>;
 let base: string;
 
 beforeAll(async () => {
-  db = await createTestDatabase();
-  store = createDoltStore(db.name);
-  server = createMcpHttpServer({ store, token: TOKEN });
+  server = createMcpHttpServer({
+    session: {
+      env: day.env,
+      now: () => new Date("2026-12-05T20:00:00Z"),
+      open: (zone) => openCalendar(day.env, zone),
+    },
+    token: TOKEN,
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
 afterAll(async () => {
   await new Promise((resolve) => server.close(resolve));
-  await store?.close();
-  await db?.drop();
 });
 
 const rpc = (headers: Record<string, string>) =>
@@ -77,7 +78,7 @@ describe("the open routes", () => {
 });
 
 describe("an authenticated client", () => {
-  it("lists tools, writes and reads back through the same Dolt store", async () => {
+  it("lists the calendar tools and writes one entry the day store keeps", async () => {
     const client = new Client({ name: "http-test", version: "0.0.0" });
     await client.connect(
       new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
@@ -85,20 +86,26 @@ describe("an authenticated client", () => {
       }),
     );
     try {
-      const names = (await client.listTools()).tools.map((t) => t.name);
-      expect(names).toContain("propose_day");
+      const names = (await client.listTools()).tools.map((t) => t.name).sort();
+      expect(names).toEqual([
+        "calendar_add",
+        "calendar_change",
+        "calendar_problems",
+        "calendar_read",
+      ]);
       await client.callTool({
-        name: "propose_day",
+        name: "calendar_add",
         arguments: {
-          zone: "UTC",
-          date: "2026-04-01",
-          items: [{ summary: "standup", startLocal: "2026-04-01T09:00:00", minutes: 15 }],
+          tz: "UTC",
+          id: "standup",
+          title: "Standup",
+          start: "2026-04-01T09:00:00Z",
+          minutes: 15,
         },
       });
-      const periods = await store.listPeriods();
-      expect(periods.map((p) => p.summary)).toEqual(["standup"]);
+      expect(day.beads()["day-2026-04-01"]?.metadata["cal.standup"]).toContain("Standup");
     } finally {
       await client.close();
     }
-  });
+  }, 20_000);
 });

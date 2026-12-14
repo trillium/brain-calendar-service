@@ -52,7 +52,7 @@ Without it, rounds append to the tracked `evidence/soak/report.json`.
 | Round | Do | Expect |
 |---|---|---|
 | 1 | `pnpm run sync:once --calendar <id>` | baseline: pushes 0 |
-| 2 | `pnpm run mcp:call -- propose_day '{...}'`, then `sync:once` | pushes 1, event appears once |
+| 2 | `calendar-axi add` against the day beads, then the live sync | the new `cal.*` entry is pushed once |
 | 3 | `sync:once` | nothing pushed or pulled |
 | 4 | `gog -a "$GOG_ACCOUNT" calendar update <id> <event id> --from=... --to=...`, then `sync:once` | pulls 1 |
 | 5, 6 | `sync:once` | nothing; no conflicts, nothing quarantined |

@@ -1,14 +1,32 @@
 # MCP over HTTP, and who may call it
 
-There are two ways in to the same seven tools.
+There are two ways in to the same four tools. Both call the calendar core that
+`calendar-axi` calls, over the day command (`BRAIN_DAY_CLI`, default `day`). Neither
+opens Dolt, and neither is registered with an agent host.
 
 | Entry | Transport | Who can call it | Auth |
 |---|---|---|---|
 | `src/mcp/entry.ts` | stdio | the parent process that spawned it | none needed: the client owns the process |
 | `src/mcp/http-entry.ts` (`pnpm run mcp:http`) | Streamable HTTP, stateless | anything that can reach the port | **bearer token, required** |
 
-The HTTP entry exists so an always-on host can
-serve the tools to a voice assistant that is not a child process.
+The HTTP entry exists so an always-on host can serve the tools to a client that is
+not a child process. `launchd:gen` writes that job. The plist runs `mcp:http` with a
+token-file path and a loopback host, and it sets no `CALENDAR_DB_*` variable. Generating
+the plist does not install it and does not register the server anywhere.
+
+## The tools
+
+| Tool | Same as | Writes |
+|---|---|---|
+| `calendar_read` | `calendar-axi show` | no |
+| `calendar_problems` | `calendar-axi problems` | no |
+| `calendar_add` | `calendar-axi add` | a new `cal.<id>` |
+| `calendar_change` | `calendar-axi change` | edits or moves a `cal.<id>` |
+
+Arguments use the command's flag names (`day`, `week`, `month`, `from`, `to`, `tz`,
+`title`, `start`, `end`, `minutes`, `allDay`, `description`, `location`, `id`). A refusal
+is the same `{ error, hints }` record the command prints. There is no remove tool:
+cancelling stays in the Google app. Imported `gcal.*` rows are read only.
 
 ## The token
 
@@ -43,19 +61,19 @@ The token authenticates; it does not encrypt. Anything beyond loopback needs TLS
 front of it (a tunnel or a reverse proxy). The server speaks plain HTTP itself.
 
 `GET /healthz` answers `{"ok":true}` without a token and says nothing about the
-store. Every other path is `404`.
+day store. Every other path is `404`.
 
 ## What this does not do
 
 - One token, no per-user identity, no scopes: whoever holds it can call every tool,
-  including `propose_day` and `move_commitment`. That matches a single-operator service.
+  including `calendar_add` and `calendar_change`. That matches a single-operator service.
 - No rotation machinery. Rotate by writing a new file and restarting the process.
 - No rate limiting.
 - It does not change what the tools can do. They still never call gog or any
-  provider; only the sync scripts do.
+  provider; the live sync is the only writer to Google. They do not write Dolt.
 
 ## Checked by
 
 `src/mcp/auth.test.ts` (token parsing and comparison) and `src/mcp/http.test.ts`
-(a real socket: 401 without or with a wrong token, 200 on `/healthz`, and a
-full authenticated client that proposes a day and finds it in Dolt).
+(a real socket: 401 without or with a wrong token, 200 on `/healthz`, and an
+authenticated client that adds an entry and finds it in the throwaway day store).

@@ -66,6 +66,13 @@ describe("safety defaults", () => {
     expect(job(base, ".dolt").plist).toContain("<string>-H</string><string>127.0.0.1</string>");
   });
 
+  it("gives the MCP job no Dolt setting and no dolt command", () => {
+    const plist = job(base, ".mcp").plist;
+    expect(plist).not.toContain("CALENDAR_DB_");
+    expect(plist).not.toContain("dolt");
+    expect(plist).toContain("mcp:http");
+  });
+
   it("starts argv with env or bash, never a bare program launchd cannot find", () => {
     expect(job(base, ".dolt").plist).toContain("<array><string>/usr/bin/env</string>");
     expect(job(base, ".mcp").plist).toContain("<array><string>/usr/bin/env</string>");

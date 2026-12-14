@@ -1,24 +1,28 @@
-// The MCP server. Tools over the domain layer only - never over adapters.
-// The store is injected: this module has no default, so a server cannot be
-// built over an accidental in-memory stand-in.
+// The MCP server. Tools call the calendar core; this module wires nothing itself.
+// The session is injected, so a server cannot quietly open the real day store.
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Store } from "./store.js";
-import { dispatch, TOOLS } from "./tools.js";
+import { reportedFailure } from "../calendar/cli.js";
+import { type CalendarSession, dispatch, TOOLS } from "./tools.js";
 
-export const buildServer = (store: Store) => {
+export const buildServer = (session: CalendarSession) => {
   const server = new McpServer({ name: "brain-calendar-service", version: "0.0.0" });
 
   for (const tool of TOOLS) {
     // The four-argument form is the one that binds arguments; see tools.ts.
-    server.tool(tool.name, tool.description, tool.schema.shape, async (args: unknown) =>
-      structured(await dispatch(store, tool.name, args)),
-    );
+    server.tool(tool.name, tool.description, tool.schema.shape, async (args: unknown) => {
+      try {
+        return answer(await dispatch(session, tool.name, args));
+      } catch (error) {
+        return answer(reportedFailure(error).record, true);
+      }
+    });
   }
 
-  return { server, store, toolNames: TOOLS.map((t) => t.name) };
+  return { server, toolNames: TOOLS.map((tool) => tool.name) };
 };
 
-const structured = (value: unknown) => ({
+const answer = (value: unknown, isError = false) => ({
+  isError,
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
 });

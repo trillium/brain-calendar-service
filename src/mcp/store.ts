@@ -1,9 +1,8 @@
-// The port the tools read and write through.
+// The port the Dolt-backed sync tests read and write through.
 //
-// The tools see only this interface. The real implementation lives in
-// src/adapters/dolt, so the MCP layer still imports nothing that can reach a
-// calendar provider, and a test cannot pass by quietly swapping in a stub: the
-// only implementation is the Dolt one.
+// The MCP tools no longer use this. sync:once's apply and pull tests do: they
+// insert calendar_period rows and read them back. The only implementation is
+// the Dolt one, so those tests cannot pass by quietly swapping in a stub.
 
 export interface PeriodRecord {
   grain: "day" | "week" | "month";

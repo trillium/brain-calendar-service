@@ -1,4 +1,4 @@
-// The MCP tools' store, backed by this service's own Dolt database.
+// The Dolt-backed Store sync tests write through. The MCP tools do not use it.
 //
 // Periods live in calendar_period, links in calendar_binding, quarantine in
 // calendar_conflict. A commitment is a day-grain period whose linked_bead_id is

@@ -144,6 +144,37 @@ const problemsOf = (beads: readonly DayBead[]): CalendarProblem[] => {
 export const readWindow = async (feed: DayBeadFeed, window: Window): Promise<ShownEntry[]> =>
   entriesOf(await feed.many(daysOf(window).map(dayIdOf)));
 
+/** The record `show` and calendar_read both return, so the two cannot drift. */
+export const showReport = async (feed: DayBeadFeed, window: Window, zone: string) => ({
+  tz: zone,
+  from: window.from,
+  to: window.to,
+  entries: await readWindow(feed, window),
+});
+
+/** The fix for a kind, written with the first problem of that kind so it can be run as shown. */
+const FIX: Readonly<Record<CalendarProblem["kind"], (p: CalendarProblem) => string>> = {
+  invalid: (p) =>
+    `invalid: rewrite it whole: calendar-axi change ${p.id} --day ${p.day} --title <t> --start <time> [--end <time>]`,
+  bad_key: (p) =>
+    `bad_key: this tool cannot address the key; the owner removes it: day update day-${p.day} --unset-metadata cal.${p.id}`,
+  duplicate: (p) =>
+    `duplicate: the owner keeps one copy and removes the other: day update day-${p.day} --unset-metadata cal.${p.id}`,
+};
+
+/** The record `problems` and calendar_problems both return. */
+export const problemsReport = (found: readonly CalendarProblem[], window: Window | undefined) => {
+  const hints = [...new Set(found.map((p) => p.kind))].map((kind) =>
+    FIX[kind](found.find((p) => p.kind === kind) as CalendarProblem),
+  );
+  return {
+    scope: window === undefined ? "every day bead" : `${window.from}..${window.to}`,
+    count: found.length,
+    problems: found,
+    ...(hints.length > 0 ? { hints } : {}),
+  };
+};
+
 /** What `problems` answers: one read of the window's beads, or of every day bead. */
 export const readProblems = async (
   feed: DayBeadFeed,

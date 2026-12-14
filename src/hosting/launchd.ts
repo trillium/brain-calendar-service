@@ -10,7 +10,9 @@
 //
 // Four kinds of job:
 //   dolt    the service's own Dolt server, restarted if it dies
-//   mcp     the bearer-protected HTTP MCP entry, restarted if it dies
+//   mcp     the bearer-protected HTTP MCP entry, restarted if it dies.
+//           It talks to the day command on PATH, not to Dolt, so it carries no
+//           CALENDAR_DB_* variable and does not wait on the dolt job.
 //   sync    one job per calendar, run on an interval (not kept alive)
 //   live    the always-on two-way calendar sync (calendar:live), restarted if it
 //           dies, when a sources file is given; it replaces the interval import
@@ -164,7 +166,7 @@ const mcpJob = (c: HostConfig): Job => {
       label,
       args: ["/usr/bin/env", "pnpm", "run", "--silent", "mcp:http"],
       env: {
-        ...baseEnv(c),
+        PATH: jobPath(c),
         MCP_AUTH_TOKEN_FILE: c.mcpTokenFile,
         MCP_HTTP_HOST: "127.0.0.1",
         MCP_HTTP_PORT: String(c.mcpPort),

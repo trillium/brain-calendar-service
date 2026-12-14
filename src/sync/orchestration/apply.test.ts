@@ -11,8 +11,8 @@ import {
   type RegisteredCalendar,
   registerCalendar,
 } from "../../adapters/dolt/calendar-registry.js";
+import { createDoltStore } from "../../adapters/dolt/commit-store.js";
 import { config } from "../../adapters/dolt/config.mjs";
-import { createDoltStore } from "../../adapters/dolt/mcp-store.js";
 import { createGogProvider } from "../../adapters/gog/provider.js";
 import type { CalendarProvider } from "../../adapters/provider.js";
 import type { Store } from "../../mcp/store.js";
