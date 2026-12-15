@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { RowDataPacket } from "mysql2";
 import { type Connection, createConnection } from "mysql2/promise";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type RegisteredCalendar,
   registerCalendar,
@@ -27,6 +27,9 @@ import { buildSyncPlan, SOURCE_DATABASE } from "./plan.js";
 import { observePull } from "./pull-observe.js";
 import { runRound } from "./round.js";
 import { soakEntry } from "./soak.js";
+
+// Each test builds a Dolt database and runs commits; on a loaded machine that exceeds the 5 s default.
+vi.setConfig({ testTimeout: 15_000 });
 
 const FAKE = resolve(import.meta.dirname, "../../../fixtures/gog/fake-gog.mjs");
 const THROWAWAY = "bcs-throwaway@group.calendar.google.com";
