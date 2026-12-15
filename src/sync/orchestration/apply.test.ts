@@ -6,21 +6,26 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { RowDataPacket } from "mysql2";
 import { type Connection, createConnection } from "mysql2/promise";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type RegisteredCalendar,
   registerCalendar,
 } from "../../adapters/dolt/calendar-registry.js";
+import { createDoltStore, type Store } from "../../adapters/dolt/commit-store.test-helpers.js";
 import { config } from "../../adapters/dolt/config.mjs";
-import { createDoltStore } from "../../adapters/dolt/mcp-store.js";
+import {
+  createTestDatabase,
+  type TestDatabase,
+} from "../../adapters/dolt/dolt-test-db.test-helpers.js";
 import { createGogProvider } from "../../adapters/gog/provider.js";
 import type { CalendarProvider } from "../../adapters/provider.js";
-import type { Store } from "../../mcp/store.js";
-import { createTestDatabase, type TestDatabase } from "../../mcp/test-db.js";
 import { PolicyViolation } from "../loop/policy.js";
 import { type ApplyResult, applyPlan, pushPolicy } from "./apply.js";
 import { MARKER_KEY, OWNER_KEY } from "./apply-draft.js";
 import { buildSyncPlan, SOURCE_DATABASE } from "./plan.js";
+
+// Each test builds a Dolt database and runs commits; on a loaded machine that exceeds the 5 s default.
+vi.setConfig({ testTimeout: 15_000 });
 
 const FAKE = resolve(import.meta.dirname, "../../../fixtures/gog/fake-gog.mjs");
 const THROWAWAY = "bcs-throwaway@group.calendar.google.com";

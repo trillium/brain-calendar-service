@@ -2,7 +2,7 @@
 // mcp:call -- ONE real tool call against the real stdio server.
 //
 //   pnpm run mcp:call -- <tool_name> '<json arguments>'
-//   pnpm run mcp:call -- list_quarantined
+//   pnpm run mcp:call -- calendar_read '{"day":"2026-12-13"}'
 //
 // The server runs in a child process exactly as an MCP client runs it, so this
 // is the same path a real client takes: spawn, initialize, tools/list, call,
@@ -12,10 +12,8 @@
 //   pnpm run mcp:call -- tools      list the tool surface and exit
 //
 // Exits 0 when the call returned a result, 1 when the transport failed or the
-// tool refused its arguments, and 2 on a usage error. A tool that answers with a
-// refusal in its RESULT (for example moved:false) still exits 0: it answered,
-// and the answer is the result. A tool that refuses its ARGUMENTS returns an
-// MCP error result rather than throwing, and that is a failed call.
+// tool refused (isError, the same { error, hints } record the command prints),
+// and 2 on a usage error.
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -34,8 +32,8 @@ const transport = new StdioClientTransport({
   command: "npx",
   args: ["tsx", "src/mcp/entry.ts"],
   cwd: process.cwd(),
-  // The SDK passes the child only a default environment; CALENDAR_DB_* must be
-  // handed over by name. No secret is forwarded.
+  // The SDK passes the child only a default environment; BRAIN_*_CLI and TZ
+  // must be handed over by name. No secret is forwarded.
   env: serverEnv(process.env),
 });
 const client = new Client({ name: "mcp-call", version: "0.0.0" });

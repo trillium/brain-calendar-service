@@ -1,8 +1,10 @@
 # MCP surface
 
 ## What it is
-Seven tools over the **domain layer only** — no adapter is reachable from here,
-which is the point. Every argument is validated with Zod at the boundary.
+Four tools (`calendar_read`, `calendar_problems`, `calendar_add`, `calendar_change`)
+over the calendar core that `calendar-axi` calls. No remove tool. Every argument is
+validated with Zod at the boundary. The tools write `cal.*` keys through the day
+command and never call a calendar provider.
 
 ## How to drive it
 ```sh
@@ -25,5 +27,5 @@ passes while every real call fails. Use the four-argument `tool()` form. See
 ## The HTTP entry
 `pnpm run mcp:http` serves the same tools over bearer-protected Streamable HTTP. It
 exits 78 without a valid `MCP_AUTH_TOKEN_FILE` / `MCP_AUTH_TOKEN` and answers 401
-to any `/mcp` request without the token. See `docs/mcp-auth.md`; driven by
-`src/mcp/http.test.ts`.
+to any `/mcp` request without the token. It does not open Dolt. See `docs/mcp-auth.md`;
+driven by `src/mcp/http.test.ts`. The server is not registered with any agent host.

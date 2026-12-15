@@ -262,46 +262,23 @@ them): that an added entry reaches Google is the live sync's behavior, shown in
 JSON, so it can be pasted into a conversation.
 ```sh
 pnpm run mcp:call -- tools
-pnpm run mcp:call -- propose_day '{"zone":"America/New_York","date":"2026-04-01","items":[{"summary":"standup","startLocal":"2026-04-01T09:00:00","minutes":15}]}'
-pnpm run mcp:call -- query_period '{"grain":"day","startUtc":"2026-04-01T00:00:00","zone":"America/New_York"}'
+pnpm run mcp:call -- calendar_add '{"tz":"America/Los_Angeles","title":"Standup","start":"2026-04-01T09:00","minutes":15}'
+pnpm run mcp:call -- calendar_read '{"day":"2026-04-01","tz":"America/Los_Angeles"}'
 ```
-```
-query_period       Query a day, week or month of the plan.  args: [grain, startUtc, zone]
-propose_day        Propose a structured day.  args: [zone, date, items]
-move_commitment    Move or reschedule a commitment.  args: [beadId, newStartUtc]
-link_external      Link a durable record to an external event.  args: [beadId, calendarId, externalUid]
-unlink_external    Remove a link to an external event.  args: [beadId, calendarId]
-list_changes       Report changes made through a planning interface.  args: []
-list_quarantined   Surface quarantined conflicts.  args: []
+The tools are `calendar_read`, `calendar_problems`, `calendar_add` and
+`calendar_change`. They call the same calendar core as `calendar-axi` and write
+`cal.*` keys through the day command. Point `BRAIN_DAY_CLI` (and the month,
+quarter and year commands) at a throwaway store before trying a write. `mcp:call`
+hands the child those names, `TZ` and `CALENDAR_IMPORT_SOURCES`, and nothing else,
+so no keyring or token variable reaches the child. The MCP server never calls gog
+and never opens Dolt.
 
-{"proposed":true,"date":"2026-04-01","zone":"America/New_York","firstOccurrenceUtc":"2026-04-01T13:00:00.000Z","items":1}
+## Using it from an agent
 
-{"grain":"day","zone":"America/New_York","periods":[{"grain":"day","startUtc":"2026-04-01T13:00:00Z","endUtc":"2026-04-01T13:15:00Z","summary":"standup"}]}
-```
-09:00 in New York on 1 April 2026 resolved to 13:00Z, correct for EDT, and the
-`query_period` call in a second process read it back from Dolt. These two calls
-ran against a throwaway database; run against the default one, `mcp:call` writes
-to `brain_calendar_service`, and each write is a Dolt commit. Set
-`CALENDAR_DB_NAME` (or `CALENDAR_DB_HOST`, `CALENDAR_DB_PORT`, `CALENDAR_DB_USER`,
-`CALENDAR_DB_PASSWORD`) on the command line to point it elsewhere. `mcp:call`
-hands the server exactly those names and nothing else, so no keyring or token
-variable reaches the child process. The MCP server never calls gog; only the
-sync scripts read `GOG_ACCOUNT` and `GOG_BIN`, alongside the sourced
-`~/.config/gog/env` described below.
-
-## Using it from a voice assistant
-
-Register the same stdio entry as an MCP server so it becomes a set of tools you
-can ask for by name.
-```sh
-pi mcp add -l brain-calendar --cwd ~/dev/brain-calendar-service -- npx tsx src/mcp/entry.ts
-pi mcp list
-```
-**UNVERIFIED.** This was not run, because it writes to the Pi MCP configuration
-and that is a human decision, not a worker's to take. What was verified is the
-half it depends on: `src/mcp/entry.ts` serves a correct handshake under a real
-MCP client, because `mcp:call` and `mcp:smoke` both spawn it exactly the way a
-client does.
+The server is not registered with Pi, Jungle, ChatGPT or any other host. An agent
+with a shell uses `calendar-axi`. The stdio entry is there for a client that spawns
+it itself. `src/mcp/entry.ts` serves a handshake under a real MCP client, because
+`mcp:call` and `mcp:smoke` both spawn it that way, against a throwaway day store.
 
 ## Credentials and setup
 
@@ -333,13 +310,10 @@ green tests.
 
 ### L1: no tool reads or writes the database (RESOLVED)
 
-Fixed: the tools now go through the `Store` port in `src/mcp/store.ts`, whose only
-implementation is `src/adapters/dolt/mcp-store.ts`. Periods live in
-`calendar_period`, links in `calendar_binding` and quarantine in
-`calendar_conflict`, in the database named by `CALENDAR_DB_*`. Every write is
-committed to Dolt history so change detection sees it. `src/mcp/persistence.test.ts`
-runs each step in a fresh server process to prove state survives the process.
-`mcp:smoke` now runs against a throwaway database so reruns start empty.
+The tools no longer use that Dolt store. They call the calendar core and write
+`cal.*` keys through the day command. `mcp:smoke` runs against a throwaway day
+store named by `BRAIN_DAY_CLI`, so a rerun starts empty and never touches the real
+day beads. The Dolt store remains for `sync:once`.
 
 The original finding, kept for the record: the tools read and write an in-process
 `Store` that starts empty, so `query_period` always returned `"periods":[]`.
@@ -388,9 +362,10 @@ test through `gog calendar create-calendar` and deleted at the end:
   0 quarantined. `evidence/soak/report.json` is that run's report and holds counts
   only.
 
-Baselining still applies: a calendar with no cursor is baselined to the current Dolt
-head on its first live run, so `propose_day` followed by the first live `sync:once`
-pushes nothing. Run one live round first, then propose.
+Baselining still applies to the Dolt sync path: a calendar with no cursor is
+baselined to the current Dolt head on its first live `sync:once`, so that first
+round pushes nothing. Agent entries are `cal.*` keys on day beads, carried by the
+live sync, not by `propose_day` (that tool is gone).
 
 The original findings, kept for the record: nothing applied a plan, `sync:once` never
 built a provider, and pull was never fed.
@@ -470,7 +445,7 @@ hand.
 In order, and none of them are a task for this document:
 
 1. ~~Fix `list_changes` (L2).~~ Done.
-2. ~~Give the tools a real store (L1).~~ Done: the tools read and write Dolt.
+2. ~~Give the tools a real store (L1).~~ Done, then replaced: the tools read and write day beads, not Dolt.
 3. ~~Build the push apply path (L3).~~ Done against the fake gog, with the pull half.
 4. ~~Log gog in for a test calendar and verify the provider live (L4).~~ Done.
 5. Only then point it at a calendar a human has named, and soak it. Still a human

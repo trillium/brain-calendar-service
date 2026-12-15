@@ -1,212 +1,138 @@
-// The tool surface. Domain only - never adapters.
+// The MCP tool surface. It calls the calendar core, never a provider and never Dolt.
 //
-// The plan is explicit that the MCP layer must not be able to reach a provider:
-// "tools over src/domain only (never over adapters - the MCP layer must not be
-// able to reach a provider directly)". That is a structural boundary, not a
-// convention, and the only imports below are from domain/. If a tool needed a
-// calendar provider it would be a different service.
+// calendar-axi and these tools share showReport, problemsReport, addEntry and changeEntry,
+// so a read or a write cannot disagree with the command. Writes are the edit set only:
+// add, change and move. Cancelling stays in the Google app, so there is no remove tool.
 //
-// Every input is validated with Zod at the boundary. Zod is load-bearing here
-// rather than decorative: an unvalidated tool argument is an unauthenticated
-// write into the authoritative store.
+// Every input is validated with Zod at the boundary. The core then applies the same
+// checks the command applies, and a refusal is the same record the command prints.
 
 import { z } from "zod";
-import { expand } from "../domain/recurrence/expand.js";
-import { type PeriodRecord, type Store, StoreConflict } from "./store.js";
+import { problemsReport, readProblems, showReport } from "../calendar/core.js";
+import { addEntry, changeEntry, type EditDeps } from "../calendar/edit.js";
+import type { FieldInput } from "../calendar/fields.js";
+import {
+  changeDay,
+  minutesOf,
+  refuseAddDay,
+  refuseUnknown,
+  zoneForProblems,
+} from "../calendar/request.js";
+import { resolveZone } from "../calendar/tz.js";
+import { type Window, windowOf } from "../calendar/window.js";
 
-const isoSeconds = (ms: number): string => `${new Date(ms).toISOString().slice(0, 19)}Z`;
+export interface CalendarSession {
+  readonly env: NodeJS.ProcessEnv;
+  now(): Date;
+  open(zone: string): EditDeps;
+}
 
-/** The end of a query window: one grain after its (UTC midnight) start. */
-const windowEnd = (grain: "day" | "week" | "month", from: Date): string => {
-  const end = new Date(from);
-  if (grain === "month") end.setUTCMonth(end.getUTCMonth() + 1);
-  else end.setUTCDate(end.getUTCDate() + (grain === "week" ? 7 : 1));
-  return isoSeconds(end.getTime());
-};
+const text = z.string().min(1).optional();
 
-// Bounds mirror the Dolt column widths (migrations/), so an over-long value is a
-// typed validation refusal at the boundary rather than a driver error mid-write.
-// A commitment's summary is stored in calendar_period.linked_bead_id.
-const MAX_BEAD_ID = 64;
-// "cal-<n>" or "<n>": n is a BIGINT calendar_id, so at most 18 digits keeps it in range.
-const CALENDAR_ID = z
-  .string()
-  .regex(/^(cal-)?[1-9][0-9]{0,17}$/, 'calendarId must be a positive integer or "cal-<n>"');
-const MAX_EXTERNAL_UID = 512;
-
-const QueryPeriod = z.object({
-  grain: z.enum(["day", "week", "month"]),
-  startUtc: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/),
-  zone: z.string().min(1),
+const WindowInput = z.object({
+  tz: text,
+  day: text,
+  week: text,
+  month: text,
+  from: text,
+  to: text,
 });
 
-const ProposeDay = z.object({
-  zone: z.string().min(1),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  items: z
-    .array(
-      z.object({
-        summary: z.string().min(1).max(MAX_BEAD_ID),
-        startLocal: z.string(),
-        minutes: z.number().int().positive(),
-      }),
-    )
-    .min(1),
+const Fields = z.object({
+  tz: text,
+  title: text,
+  start: text,
+  end: text,
+  minutes: z.number().int().positive().optional(),
+  allDay: z.boolean().optional(),
+  description: z.string().optional(),
+  location: z.string().optional(),
+  id: text,
+  day: text,
 });
 
-const MoveCommitment = z.object({
-  beadId: z.string().min(1).max(MAX_BEAD_ID),
-  newStartUtc: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/),
-});
+type WindowArgs = z.infer<typeof WindowInput>;
+type FieldArgs = z.infer<typeof Fields>;
 
-const LinkExternal = z.object({
-  beadId: z.string().min(1).max(MAX_BEAD_ID),
-  calendarId: CALENDAR_ID,
-  externalUid: z.string().min(1).max(MAX_EXTERNAL_UID),
-});
+const zoneOf = (session: CalendarSession, tz: string | undefined): string =>
+  resolveZone({ flag: tz, sourcesFlag: undefined, env: session.env });
 
-const UnlinkExternal = z.object({
-  beadId: z.string().min(1).max(MAX_BEAD_ID),
-  calendarId: CALENDAR_ID,
-});
-
-export const queryPeriod = async (store: Store, raw: unknown) => {
-  const input = QueryPeriod.parse(raw);
-  const from = new Date(`${input.startUtc.slice(0, 10)}T00:00:00Z`);
-  const periods = await store.periodsBetween(
-    isoSeconds(from.getTime()),
-    windowEnd(input.grain, from),
+const windowOfArgs = (session: CalendarSession, input: WindowArgs, zone: string): Window =>
+  windowOf(
+    { day: input.day, week: input.week, month: input.month, from: input.from, to: input.to },
+    session.now(),
+    zone,
   );
-  return { grain: input.grain, zone: input.zone, periods };
-};
 
-const proposeDay = async (store: Store, raw: unknown) => {
-  const input = ProposeDay.parse(raw);
-  const planned = input.items.map((item) => {
-    const [first] = expand({
-      uid: `proposed-${input.date}-${item.summary}`,
-      dtstart: item.startLocal,
-      zone: input.zone,
-      durationSeconds: item.minutes * 60,
-      rrule: "FREQ=DAILY;COUNT=1",
-    });
-    const startUtc = first?.recurrenceIdUtc ?? null;
-    return { item, startUtc };
-  });
-  const periods: PeriodRecord[] = [];
-  for (const { item, startUtc } of planned) {
-    if (startUtc === null) continue;
-    const start = Date.parse(startUtc);
-    periods.push({
-      grain: "day",
-      startUtc: isoSeconds(start),
-      endUtc: isoSeconds(start + item.minutes * 60_000),
-      summary: item.summary,
-    });
-  }
-  try {
-    await store.addPeriods(periods);
-  } catch (error) {
-    if (error instanceof StoreConflict) {
-      return { proposed: false, reason: error.message, date: input.date, zone: input.zone };
-    }
-    throw error;
-  }
+const fieldsOf = (input: FieldArgs): FieldInput => {
   return {
-    proposed: true,
-    date: input.date,
-    zone: input.zone,
-    firstOccurrenceUtc: planned[0]?.startUtc ?? null,
-    items: input.items.length,
+    title: input.title,
+    start: input.start,
+    end: input.end,
+    minutes: minutesOf(input.minutes),
+    allDay: input.allDay,
+    description: input.description,
+    location: input.location,
   };
 };
 
-export const moveCommitment = async (store: Store, raw: unknown) => {
-  const input = MoveCommitment.parse(raw);
-  try {
-    const moved = await store.movePeriod(input.beadId, input.newStartUtc);
-    if (!moved) return { moved: false, reason: `no commitment named ${input.beadId}` };
-    return { moved: true, beadId: input.beadId, startUtc: moved.startUtc };
-  } catch (error) {
-    if (error instanceof StoreConflict) return { moved: false, reason: error.message };
-    throw error;
-  }
+const calendarRead = async (session: CalendarSession, input: WindowArgs) => {
+  const zone = zoneOf(session, input.tz);
+  return showReport(session.open(zone).days, windowOfArgs(session, input, zone), zone);
 };
 
-const linkExternal = async (store: Store, raw: unknown) => {
-  const input = LinkExternal.parse(raw);
-  try {
-    await store.link(input);
-  } catch (error) {
-    if (error instanceof StoreConflict) return { linked: false, reason: error.message, ...input };
-    throw error;
-  }
-  return { linked: true, ...input };
+const calendarProblems = async (session: CalendarSession, input: WindowArgs) => {
+  const scoped = [input.day, input.week, input.month, input.from, input.to].some(
+    (value) => value !== undefined,
+  );
+  const zone = zoneForProblems(scoped, () => zoneOf(session, input.tz));
+  const window = scoped ? windowOfArgs(session, input, zone) : undefined;
+  return problemsReport(await readProblems(session.open(zone).days, window), window);
 };
 
-const unlinkExternal = async (store: Store, raw: unknown) => {
-  const input = UnlinkExternal.parse(raw);
-  return { unlinked: await store.unlink(input.beadId, input.calendarId), ...input };
+const calendarAdd = async (session: CalendarSession, input: FieldArgs) => {
+  refuseAddDay(input.day !== undefined);
+  const zone = zoneOf(session, input.tz);
+  return addEntry(session.open(zone), fieldsOf(input), input.id);
 };
 
-const ListChanges = z.object({ beadId: z.string().min(1).max(MAX_BEAD_ID).optional() });
+const ChangeInput = Fields.extend({ id: z.string().min(1), day: z.string().min(1) });
 
-const listChanges = async (store: Store, raw: unknown) => {
-  const input = ListChanges.parse(raw);
-  const periods = await store.listPeriods(input.beadId);
-  return periods.map((p) => ({ beadId: p.summary, startUtc: p.startUtc, endUtc: p.endUtc }));
+const calendarChange = async (session: CalendarSession, input: z.infer<typeof ChangeInput>) => {
+  const zone = zoneOf(session, input.tz);
+  return changeEntry(
+    session.open(zone),
+    input.id,
+    changeDay(input.day, session.now(), zone),
+    fieldsOf(input),
+  );
 };
-
-const listQuarantined = async (store: Store) => ({
-  conflicts: await store.quarantined(),
-  automaticResolution: false,
-  note: "Quarantine has no exit path; resolving one is a human decision.",
-});
-
-const Nothing = z.object({});
 
 export const TOOLS = [
   {
-    name: "query_period",
-    description: "Query a day, week or month of the plan.",
-    schema: QueryPeriod,
-    run: queryPeriod,
+    name: "calendar_read",
+    description:
+      "List entries for a day, week, month or from-to window. Imported rows are read only.",
+    schema: WindowInput,
+    run: calendarRead,
   },
   {
-    name: "propose_day",
-    description: "Propose a structured day.",
-    schema: ProposeDay,
-    run: proposeDay,
+    name: "calendar_problems",
+    description: "List invalid cal.* entries and ids held on two days.",
+    schema: WindowInput,
+    run: calendarProblems,
   },
   {
-    name: "move_commitment",
-    description: "Move or reschedule a commitment.",
-    schema: MoveCommitment,
-    run: moveCommitment,
+    name: "calendar_add",
+    description: "Add an entry (cal.<id>) on its start day. Omitting id mints one.",
+    schema: Fields,
+    run: calendarAdd,
   },
   {
-    name: "link_external",
-    description: "Link a durable record to an external event.",
-    schema: LinkExternal,
-    run: linkExternal,
-  },
-  {
-    name: "unlink_external",
-    description: "Remove a link to an external event.",
-    schema: UnlinkExternal,
-    run: unlinkExternal,
-  },
-  {
-    name: "list_changes",
-    description: "Report changes made through a planning interface.",
-    schema: ListChanges,
-    run: listChanges,
-  },
-  {
-    name: "list_quarantined",
-    description: "Surface quarantined conflicts.",
-    schema: Nothing,
-    run: listQuarantined,
+    name: "calendar_change",
+    description: "Edit an entry by id and the day it is on. Moving the start keeps its length.",
+    schema: ChangeInput,
+    run: calendarChange,
   },
 ] as const;
 
@@ -226,11 +152,26 @@ export const TOOLS = [
  * accepts ZERO arguments. A handshake smoke test therefore passes while every
  * real tool call fails - the exact shape of "an exit code is not evidence".
  */
-export const dispatch = async (store: Store, name: string, args: unknown): Promise<unknown> => {
-  const tool = TOOLS.find((t) => t.name === name);
-  if (!tool)
+export const dispatch = async (
+  session: CalendarSession,
+  name: string,
+  args: unknown,
+): Promise<unknown> => {
+  const tool = TOOLS.find((item) => item.name === name);
+  if (!tool) {
     throw new Error(
       `Unknown tool "${name}". The surface is fixed; this is a bug, not a user error.`,
     );
-  return (tool.run as (s: Store, a: unknown) => Promise<unknown>)(store, args);
+  }
+  refuseUnknown(args, Object.keys(tool.schema.shape));
+  switch (tool.name) {
+    case "calendar_read":
+      return calendarRead(session, WindowInput.parse(args));
+    case "calendar_problems":
+      return calendarProblems(session, WindowInput.parse(args));
+    case "calendar_add":
+      return calendarAdd(session, Fields.parse(args));
+    case "calendar_change":
+      return calendarChange(session, ChangeInput.parse(args));
+  }
 };

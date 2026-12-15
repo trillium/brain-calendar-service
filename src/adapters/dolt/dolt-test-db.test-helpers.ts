@@ -1,4 +1,4 @@
-// A throwaway Dolt database per test file, so the MCP tests exercise the real
+// A throwaway Dolt database per test file, so sync tests exercise the real
 // store without touching the working set of the shared development database.
 // The server is the same disposable one the rest of the suite uses.
 
@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createConnection } from "mysql2/promise";
-import { config, ROOT } from "../adapters/dolt/config.mjs";
+import { config, ROOT } from "./config.mjs";
 
 export interface TestDatabase {
   readonly name: string;

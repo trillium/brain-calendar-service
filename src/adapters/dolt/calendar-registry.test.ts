@@ -1,13 +1,13 @@
 import type { RowDataPacket } from "mysql2";
 import type { Connection } from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestDatabase, openDirect, type TestDatabase } from "../../mcp/test-db.js";
 import {
   CalendarNotRegistered,
   isNumericReference,
   registerCalendar,
   resolveCalendar,
 } from "./calendar-registry.js";
+import { createTestDatabase, openDirect, type TestDatabase } from "./dolt-test-db.test-helpers.js";
 
 let db: TestDatabase;
 let conn: Connection;

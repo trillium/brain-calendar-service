@@ -1,18 +1,18 @@
 // The HTTP face of the MCP server: Streamable HTTP, stateless, bearer-protected.
 //
 // Stateless on purpose. Every request builds its own server and transport over
-// the one shared Store, so there is no session table to leak or to restart, and a
-// launchd restart loses nothing. The only unauthenticated route is GET /healthz,
-// which reports liveness and nothing about the store.
+// the one shared calendar session, so there is no session table to leak or to
+// restart, and a launchd restart loses nothing. The only unauthenticated route is
+// GET /healthz, which reports liveness and nothing about the day store.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { bearerMatches } from "./auth.js";
 import { buildServer } from "./server.js";
-import type { Store } from "./store.js";
+import type { CalendarSession } from "./tools.js";
 
 interface HttpOptions {
-  readonly store: Store;
+  readonly session: CalendarSession;
   readonly token: string;
 }
 
@@ -35,7 +35,7 @@ const readJson = async (req: IncomingMessage): Promise<unknown> => {
   return chunks.length === 0 ? undefined : JSON.parse(Buffer.concat(chunks).toString("utf8"));
 };
 
-const handleMcp = async (store: Store, req: IncomingMessage, res: ServerResponse) => {
+const handleMcp = async (session: CalendarSession, req: IncomingMessage, res: ServerResponse) => {
   let body: unknown;
   try {
     body = await readJson(req);
@@ -44,7 +44,7 @@ const handleMcp = async (store: Store, req: IncomingMessage, res: ServerResponse
     send(res, tooLarge ? 413 : 400, { error: tooLarge ? "body too large" : "body is not JSON" });
     return;
   }
-  const { server } = buildServer(store);
+  const { server } = buildServer(session);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -57,7 +57,7 @@ const handleMcp = async (store: Store, req: IncomingMessage, res: ServerResponse
   await transport.handleRequest(req, res, body);
 };
 
-export const createMcpHttpServer = ({ store, token }: HttpOptions): Server =>
+export const createMcpHttpServer = ({ session, token }: HttpOptions): Server =>
   createServer((req, res) => {
     const path = (req.url ?? "").split("?")[0];
     if (req.method === "GET" && path === "/healthz") {
@@ -73,7 +73,7 @@ export const createMcpHttpServer = ({ store, token }: HttpOptions): Server =>
       send(res, 401, { error: "unauthorized" }, { "www-authenticate": 'Bearer realm="mcp"' });
       return;
     }
-    handleMcp(store, req, res).catch((error: unknown) => {
+    handleMcp(session, req, res).catch((error: unknown) => {
       // The message goes to stderr (launchd's log); the client only learns it failed.
       process.stderr.write(`mcp http: ${error instanceof Error ? error.message : error}\n`);
       if (!res.headersSent) send(res, 500, { error: "internal error" });

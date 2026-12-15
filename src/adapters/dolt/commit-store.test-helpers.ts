@@ -1,22 +1,54 @@
-// The MCP tools' store, backed by this service's own Dolt database.
+// Sync tests seed Dolt through this helper. The MCP tools do not use it.
 //
 // Periods live in calendar_period, links in calendar_binding, quarantine in
-// calendar_conflict. A commitment is a day-grain period whose linked_bead_id is
-// its name, which is how the tools have always addressed one (beadId is the
-// summary). Every write is committed to Dolt history, because change detection
-// diffs history from the sync cursor and an uncommitted write is invisible to it.
+// calendar_conflict. Every write is committed to Dolt history, because change
+// detection diffs history from the sync cursor and an uncommitted write is
+// invisible to it.
 
-import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { createPool } from "mysql2/promise";
-import {
-  type LinkRequest,
-  type PeriodRecord,
-  type QuarantinedConflict,
-  type Store,
-  StoreConflict,
-} from "../../mcp/store.js";
 import { calendarIdFromAlias } from "./calendar-id.js";
 import { config } from "./config.mjs";
+
+export interface PeriodRecord {
+  grain: "day" | "week" | "month";
+  /** UTC, second precision: `YYYY-MM-DDTHH:MM:SSZ`. */
+  startUtc: string;
+  endUtc: string;
+  summary: string;
+}
+
+export interface QuarantinedConflict {
+  beadId: string | null;
+  externalUid: string | null;
+  reason: string;
+}
+
+export interface LinkRequest {
+  beadId: string;
+  calendarId: string;
+  externalUid: string;
+}
+
+/** A write the store refused because it would silently overwrite or orphan a record. */
+export class StoreConflict extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StoreConflict";
+  }
+}
+
+export interface Store {
+  /** All-or-nothing. Re-adding an identical period is a no-op; a clash throws StoreConflict. */
+  addPeriods(periods: readonly PeriodRecord[]): Promise<void>;
+  /** Shifts the earliest period for the bead, keeping its length. Null when there is none. */
+  movePeriod(beadId: string, newStartUtc: string): Promise<PeriodRecord | null>;
+  /** Idempotent for the same uid; a different uid for the same bead and calendar throws. */
+  link(request: LinkRequest): Promise<void>;
+  /** Unresolved conflicts. There is no method that resolves one, by design. */
+  quarantined(): Promise<QuarantinedConflict[]>;
+  close(): Promise<void>;
+}
 
 const ER_DUP_ENTRY = 1062;
 
@@ -82,28 +114,6 @@ export const createDoltStore = (database: string = config.database): Store => {
   };
 
   return {
-    periodsBetween: async (fromUtc: string, toUtc: string): Promise<PeriodRecord[]> => {
-      const [rows] = await pool.query<PeriodRow[]>(
-        `SELECT grain, period_start_utc, period_end_utc, linked_bead_id, attributes_json
-         FROM calendar_period
-        WHERE period_start_utc >= ? AND period_start_utc < ?
-        ORDER BY period_start_utc, id`,
-        [toSql(fromUtc), toSql(toUtc)],
-      );
-      return rows.map(toRecord);
-    },
-
-    listPeriods: async (beadId?: string): Promise<PeriodRecord[]> => {
-      const [rows] = await pool.query<PeriodRow[]>(
-        `SELECT grain, period_start_utc, period_end_utc, linked_bead_id, attributes_json
-         FROM calendar_period
-        WHERE (? IS NULL OR linked_bead_id = ?)
-        ORDER BY period_start_utc, id`,
-        [beadId ?? null, beadId ?? null],
-      );
-      return rows.map(toRecord);
-    },
-
     addPeriods: (periods: readonly PeriodRecord[]): Promise<void> => {
       return write(`mcp: propose ${periods.length} period(s)`, async (conn) => {
         for (const p of periods) {
@@ -175,14 +185,15 @@ export const createDoltStore = (database: string = config.database): Store => {
       const calendarId = calendarIdFromAlias(request.calendarId);
       return write(`mcp: link ${request.beadId}`, async (conn) => {
         const [existing] = await conn.query<RowDataPacket[]>(
-          "SELECT external_uid FROM calendar_binding WHERE bead_id = ? AND calendar_id = ? FOR UPDATE",
+          `SELECT external_uid FROM calendar_binding
+             WHERE bead_id = ? AND calendar_id = ? FOR UPDATE`,
           [request.beadId, calendarId],
         );
         const current = existing[0]?.external_uid as string | undefined;
         if (current === request.externalUid) return;
         if (current !== undefined) {
           throw new StoreConflict(
-            `${request.beadId} is already linked to ${current} on ${request.calendarId}; unlink first`,
+            `${request.beadId} is already linked to ${current} on ${request.calendarId}`,
           );
         }
         try {
@@ -201,20 +212,10 @@ export const createDoltStore = (database: string = config.database): Store => {
       });
     },
 
-    unlink: (beadId: string, calendarId: string): Promise<boolean> => {
-      const id = calendarIdFromAlias(calendarId);
-      return write(`mcp: unlink ${beadId}`, async (conn) => {
-        const [result] = await conn.query<ResultSetHeader>(
-          "DELETE FROM calendar_binding WHERE bead_id = ? AND calendar_id = ?",
-          [beadId, id],
-        );
-        return result.affectedRows > 0;
-      });
-    },
-
     quarantined: async (): Promise<QuarantinedConflict[]> => {
       const [rows] = await pool.query<RowDataPacket[]>(
-        "SELECT bead_id, external_uid, reason FROM calendar_conflict WHERE resolved = 0 ORDER BY id",
+        `SELECT bead_id, external_uid, reason FROM calendar_conflict
+           WHERE resolved = 0 ORDER BY id`,
       );
       return rows.map((r) => ({
         beadId: (r.bead_id as string | null) ?? null,

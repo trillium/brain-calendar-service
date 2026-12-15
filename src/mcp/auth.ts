@@ -2,7 +2,7 @@
 //
 // The stdio entry needs no token: the client that spawned it already owns the
 // process. A listening socket is different - anything that can reach the port can
-// call propose_day and move_commitment - so the HTTP surface refuses to start
+// call calendar_add and calendar_change - so the HTTP surface refuses to start
 // without a token, and refuses every request that does not carry it.
 //
 // The token is never logged and never compared with `===`: both sides are hashed

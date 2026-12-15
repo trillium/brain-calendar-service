@@ -16,7 +16,7 @@ flowchart LR
     mcp["pnpm run mcp:http\n127.0.0.1:3398\nKeepAlive, bearer token"]
     sync["pnpm run sync:once --calendar N\nevery 300 s, one job per calendar"]
     gog["gog CLI\n(owns Google OAuth)"]
-    mcp -->|reads and writes| dolt
+    mcp -->|reads and writes day beads| daycli["day command"]
     sync -->|reads and writes| dolt
     sync -->|all calendar I/O| gog
   end
@@ -24,7 +24,7 @@ flowchart LR
   gog -->|Calendar API| google[("Google Calendar")]
 ```
 
-- **The tools never touch a calendar.** Only `sync:once` does, and only through gog.
+- **The tools never touch Google.** The live sync does, through gog. The MCP job does not use Dolt.
 - **One Dolt server per service**, on its own port and data directory. This is not the
   fleet-shared Dolt on 3307; migrating the fleet server is a human-paused action in
   `AGENTS.md`.
@@ -79,7 +79,7 @@ gog live), `--dolt-data-dir`, `--dolt-port` (3399), `--mcp-port` (3398), `--gog-
 `--log-dir`, `--interval` (300, minimum 60), `--label-prefix` (`com.brain-calendar`), and
 `--live`.
 
-Install in order. Dolt first, then create the schema, then the rest.
+Install Dolt before the sync jobs, because those jobs use it. The MCP job does not: it can start with only the day command on `PATH` and the token file.
 
 ```sh
 cp ~/brain-calendar-launchd/com.brain-calendar.dolt.plist ~/Library/LaunchAgents/

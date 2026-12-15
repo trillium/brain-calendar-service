@@ -2,20 +2,18 @@
 // (or JSON with --json). Each command is one function returning a record to print.
 
 import { encode } from "@toon-format/toon";
-import { createBeadsDayStore, DayStoreError, execCli } from "../adapters/beads/day-store.js";
-import { createBeadsPeriodStore, PeriodStoreError } from "../adapters/beads/period-store.js";
-import type { PeriodKind } from "../import/provision.js";
+import { DayStoreError } from "../adapters/beads/day-store.js";
+import { PeriodStoreError } from "../adapters/beads/period-store.js";
 import { type FlagSpec, type ParsedArgs, parseArgs } from "./args.js";
-import { type CalendarProblem, readHome, readProblems, readWindow } from "./core.js";
+import { problemsReport, readHome, readProblems, showReport } from "./core.js";
 import { addEntry, changeEntry, type EditDeps } from "./edit.js";
 import { badInput, CalendarError, exitCodeOf } from "./errors.js";
 import type { FieldInput } from "./fields.js";
 import { TOP_HELP, VERSION } from "./help.js";
+import { changeDay, minutesOf, refuseAddDay, zoneForProblems } from "./request.js";
+import { openCalendar } from "./session.js";
 import { localDate, resolveZone } from "./tz.js";
-import { dateOf, windowOf } from "./window.js";
-
-/** The command's name: it is the --actor on every write, so brain's audit trail shows it. */
-const ACTOR = "calendar-axi";
+import { windowOf } from "./window.js";
 
 const WINDOW_FLAGS: FlagSpec = { values: ["day", "week", "month", "from", "to"], bools: [] };
 const NO_FLAGS: FlagSpec = { values: [], bools: [] };
@@ -33,23 +31,11 @@ interface Env {
   readonly now: () => Date;
 }
 
-const cliFor = (env: NodeJS.ProcessEnv) => (kind: PeriodKind) =>
-  execCli(env[`BRAIN_${kind.toUpperCase()}_CLI`] ?? kind);
-
-const storeOf = (env: NodeJS.ProcessEnv) => {
-  const days = createBeadsDayStore(execCli(env.BRAIN_DAY_CLI ?? "day"), ACTOR);
-  const periods = createBeadsPeriodStore(cliFor(env), ACTOR);
-  return { days, periods };
-};
-
 const zoneOf = (args: ParsedArgs, env: NodeJS.ProcessEnv): string =>
   resolveZone({ flag: args.values.get("tz"), sourcesFlag: args.values.get("sources"), env });
 
 const fieldInput = (args: ParsedArgs): FieldInput => {
-  const minutes = args.values.get("minutes");
-  if (minutes !== undefined && !/^[1-9]\d{0,5}$/.test(minutes)) {
-    throw badInput(`--minutes ${minutes} is not a whole number of minutes`);
-  }
+  const minutes = minutesOf(args.values.get("minutes"));
   if (args.bools.has("all-day") && args.bools.has("timed")) {
     throw badInput("--all-day and --timed contradict each other");
   }
@@ -57,7 +43,7 @@ const fieldInput = (args: ParsedArgs): FieldInput => {
     title: args.values.get("title"),
     start: args.values.get("start"),
     end: args.values.get("end"),
-    minutes: minutes === undefined ? undefined : Number(minutes),
+    minutes,
     allDay: args.bools.has("all-day") ? true : args.bools.has("timed") ? false : undefined,
     description: args.values.get("description"),
     location: args.values.get("location"),
@@ -88,34 +74,15 @@ const show = async (env: Env, argv: readonly string[]) => {
   const args = windowArgs(argv);
   const zone = zoneOf(args, env.env);
   const window = windowOfArgs(env, args, zone);
-  const entries = await readWindow(storeOf(env.env).days, window);
-  return { tz: zone, from: window.from, to: window.to, entries };
-};
-
-/** The fix for a kind, written with the first problem of that kind so it can be run as shown. */
-const FIX: Readonly<Record<CalendarProblem["kind"], (p: CalendarProblem) => string>> = {
-  invalid: (p) =>
-    `invalid: rewrite it whole: calendar-axi change ${p.id} --day ${p.day} --title <t> --start <time> [--end <time>]`,
-  bad_key: (p) =>
-    `bad_key: this tool cannot address the key; the owner removes it: day update day-${p.day} --unset-metadata cal.${p.id}`,
-  duplicate: (p) =>
-    `duplicate: the owner keeps one copy and removes the other: day update day-${p.day} --unset-metadata cal.${p.id}`,
+  return showReport(openCalendar(env.env, zone).days, window, zone);
 };
 
 const problems = async (env: Env, argv: readonly string[]) => {
   const args = windowArgs(argv);
   const scoped = ["day", "week", "month", "from", "to"].some((n) => args.values.has(n));
-  const window = scoped ? windowOfArgs(env, args, zoneOf(args, env.env)) : undefined;
-  const found = await readProblems(storeOf(env.env).days, window);
-  const hints = [...new Set(found.map((p) => p.kind))].map((k) =>
-    FIX[k](found.find((p) => p.kind === k) as CalendarProblem),
-  );
-  return {
-    scope: window === undefined ? "every day bead" : `${window.from}..${window.to}`,
-    count: found.length,
-    problems: found,
-    ...(hints.length > 0 ? { hints } : {}),
-  };
+  const zone = zoneForProblems(scoped, () => zoneOf(args, env.env));
+  const window = scoped ? windowOfArgs(env, args, zone) : undefined;
+  return problemsReport(await readProblems(openCalendar(env.env, zone).days, window), window);
 };
 
 const home = async (env: Env, argv: readonly string[]) => {
@@ -132,7 +99,7 @@ const home = async (env: Env, argv: readonly string[]) => {
   return {
     tz: zone,
     today,
-    entries: await readHome(storeOf(env.env).days, today),
+    entries: await readHome(openCalendar(env.env, zone).days, today),
     commands: [
       "calendar-axi show --week today",
       "calendar-axi add --title <t> --start <YYYY-MM-DDTHH:MM> --minutes <n>",
@@ -145,13 +112,12 @@ const home = async (env: Env, argv: readonly string[]) => {
 const edit = async (env: Env, argv: readonly string[], kind: "add" | "change") => {
   const args = parseArgs(argv, FIELD_FLAGS);
   const zone = zoneOf(args, env.env);
-  const deps: EditDeps = { ...storeOf(env.env), zone };
+  const deps: EditDeps = openCalendar(env.env, zone);
   const input = fieldInput(args);
   if (kind === "add") {
     if (args.positional.length > 0)
       throw badInput("add takes flags only", "Use --title and --start");
-    if (args.values.has("day"))
-      throw badInput("add has no --day", "Give --start; the day follows it");
+    refuseAddDay(args.values.has("day"));
     return addEntry(deps, input, args.values.get("id"));
   }
   const id = args.positional[0] ?? args.values.get("id");
@@ -165,7 +131,7 @@ const edit = async (env: Env, argv: readonly string[], kind: "add" | "change") =
       "calendar-axi change <id> --day <day> ...",
     );
   }
-  return changeEntry(deps, id, dateOf(day, localDate(env.now(), zone), "day"), input);
+  return changeEntry(deps, id, changeDay(day, env.now(), zone), input);
 };
 
 const run = (env: Env, command: string, rest: readonly string[]): Promise<object> => {
@@ -185,7 +151,8 @@ const run = (env: Env, command: string, rest: readonly string[]): Promise<object
 const render = (record: object, json: boolean): string =>
   json ? JSON.stringify(record, null, 2) : encode(record);
 
-const failure = (error: unknown): { record: object; code: number } => {
+/** The error record calendar-axi prints and the MCP tools return, so a refusal reads the same. */
+export const reportedFailure = (error: unknown): { record: object; code: number } => {
   if (error instanceof CalendarError) {
     return {
       record: { error: { code: error.code, message: error.message }, hints: error.hints },
@@ -222,7 +189,7 @@ export const main = async (argv: readonly string[], env: Env): Promise<Outcome> 
     const record = named ? await run(env, first, argv.slice(1)) : await home(env, argv);
     return { stdout: `${render(record, json)}\n`, exitCode: 0 };
   } catch (error) {
-    const { record, code } = failure(error);
+    const { record, code } = reportedFailure(error);
     return { stdout: `${render(record, json)}\n`, exitCode: code };
   }
 };

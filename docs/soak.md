@@ -44,27 +44,34 @@ pnpm run sync:once --calendar <id> --dry-run --json | tee /tmp/plan.json
 pnpm run sync:verify-plan /tmp/plan.json      # must say PASSED, zero observed writes
 ```
 
-## 4. Six live rounds
+## 4. Live rounds, still on the throwaway calendar
 
 Keep the report out of the checkout: `export SOAK_REPORT_PATH=$HOME/soak-report.json`.
 Without it, rounds append to the tracked `evidence/soak/report.json`.
 
+Rounds 2 and 4 of the earlier soak cannot run until something writes a Dolt period
+again. Nothing in this service writes one now. An event made or moved with gog has
+no binding and no marker, so `sync:once` reports it as foreign and never imports it.
+Creating one, or updating that same event, pulls 0. Do not point either round at a
+calendar on the write allowlist.
+
+What can still run, only on the throwaway calendar:
+
 | Round | Do | Expect |
 |---|---|---|
-| 1 | `pnpm run sync:once --calendar <id>` | baseline: pushes 0 |
-| 2 | `pnpm run mcp:call -- propose_day '{...}'`, then `sync:once` | pushes 1, event appears once |
-| 3 | `sync:once` | nothing pushed or pulled |
-| 4 | `gog -a "$GOG_ACCOUNT" calendar update <id> <event id> --from=... --to=...`, then `sync:once` | pulls 1 |
-| 5, 6 | `sync:once` | nothing; no conflicts, nothing quarantined |
+| 1 | `pnpm run sync:once --calendar <id>` | pushes 0, pulls 0 |
 
 A round that must skip something exits non-zero and holds the cursor.
 
 ## 5. Report and clean up
 
 ```sh
-SOAK_REPORT_PATH=$HOME/soak-report.json pnpm run sync:soak-report --since 7d   # PASSED, 6 rounds
+SOAK_REPORT_PATH=$HOME/soak-report.json pnpm run sync:soak-report --since 7d
 gog -a "$GOG_ACCOUNT" calendar delete-calendar <id>          # the throwaway only
 ```
+
+Do not expect that report to say it passed 6 rounds. The two pull rounds have no
+producer until a Dolt period exists again.
 
 `sync:soak-report` exits 1 when no report exists; that is correct and is never faked.
 
