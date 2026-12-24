@@ -112,12 +112,16 @@ is refused with a policy failure. Run the soak run first.
 ## The live two-way sync job
 
 `--import-sources <file>` adds `<label-prefix>.live`. launchd keeps it alive. It sources
-gog's env file and runs `calendar:live --sources <file>`, the two-way sync described in
-`docs/live-sync.md`.
+gog's env file and runs `scripts/calendar-live.mts --sources <file>` (the `calendar:live`
+script), the two-way sync described in `docs/live-sync.md`. It starts node itself
+(`node --import tsx`), not `pnpm run`: pnpm 12 takes a lock shared by all of the user's
+pnpm commands each time it starts in a project that pins its pnpm version. A job started
+through it waits whenever another pnpm holds that lock, up to 5 minutes a start, and
+takes the lock itself on every run.
 
 It needs no Dolt, no MCP job and no token, so it can be installed on its own.
 `--bin-dir` must include the directory holding the brain store wrappers (`day`, `month`,
-`quarter`, `year`) as well as node, pnpm and gog.
+`quarter`, `year`) as well as node and gog.
 
 | Flag | What it does |
 |---|---|
@@ -157,8 +161,9 @@ running that is an owner decision, not something this repo configures.
 ## Alerting on the live sync
 
 `--import-sources` also adds `<label-prefix>.live-watch`, an interval job (`--watch-seconds`,
-default 300) that runs `pnpm run live:watch`. It is a separate job because a dead or hung
-sync cannot report itself. It reads `live/status.json` and alerts when:
+default 300) that runs `scripts/live-watch.mts` (the `live:watch` script) with node, like
+the live job. It is a separate job because a dead or hung sync cannot report itself. It
+reads `live/status.json` and alerts when:
 
 - the status file is missing, unreadable, or not rewritten for 5 minutes (stopped or hung);
 - the full reconcile has not succeeded for 40 minutes (it runs every 15);
@@ -193,5 +198,7 @@ address or token: that is the owner's choice and secret.
 ## Checked by
 
 `src/hosting/launchd.test.ts`: the job set, the read-only default, that no secret appears
-in a plist, loopback binding, argv[0] resolution, scheduling, input validation, XML
-escaping, and `plutil -lint` on every generated plist (macOS only).
+in a plist, loopback binding, argv[0] resolution, that the live sync and its watcher start
+node and never pnpm, scheduling, input validation, XML escaping, a run of the watcher's
+generated command with only its plist's arguments, environment and directory, and
+`plutil -lint` on every generated plist (macOS only).
