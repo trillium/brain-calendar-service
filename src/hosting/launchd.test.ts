@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildJobs, type HostConfig, HostConfigError } from "./launchd.js";
 
@@ -25,6 +25,28 @@ const job = (config: HostConfig, suffix: string) => {
   const found = buildJobs(config).find((j) => j.label.endsWith(suffix));
   if (!found) throw new Error(`no job ${suffix}`);
   return found;
+};
+
+// Reads back what launchd would run from a plist renderPlist wrote: argv, env and cwd.
+const unescapeXml = (v: string) =>
+  v
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&");
+const strings = (xml: string) =>
+  [...xml.matchAll(/<string>(.*?)<\/string>/g)].map((m) => unescapeXml(m[1] ?? ""));
+const section = (plist: string, key: string, end: string) =>
+  plist.split(`<key>${key}</key>`)[1]?.split(end)[0] ?? "";
+const launch = (plist: string) => {
+  const env = section(plist, "EnvironmentVariables", "</dict>");
+  const names = [...env.matchAll(/<key>(.*?)<\/key>/g)].map((m) => m[1] ?? "");
+  const values = strings(env);
+  return {
+    argv: strings(section(plist, "ProgramArguments", "</array>")),
+    env: Object.fromEntries(names.map((name, i) => [name, values[i] ?? ""])),
+    cwd: strings(section(plist, "WorkingDirectory", "\n"))[0] ?? "",
+  };
 };
 
 describe("the job set", () => {
@@ -74,9 +96,12 @@ describe("safety defaults", () => {
   });
 
   it("starts argv with env or bash, never a bare program launchd cannot find", () => {
+    const live: HostConfig = { ...base, importSourcesFile: "/srv/sources.json" };
     expect(job(base, ".dolt").plist).toContain("<array><string>/usr/bin/env</string>");
     expect(job(base, ".mcp").plist).toContain("<array><string>/usr/bin/env</string>");
     expect(job(base, ".sync.7").plist).toContain("<array><string>/bin/bash</string>");
+    expect(job(live, ".live").plist).toContain("<array><string>/bin/bash</string>");
+    expect(job(live, ".live-watch").plist).toContain("<array><string>/usr/bin/env</string>");
   });
 
   it("sources gog's env file before exec, passing the path as an argument", () => {
@@ -155,13 +180,23 @@ describe("the live sync job", () => {
 
   it("runs calendar:live kept alive, after sourcing gog's env file", () => {
     const plist = job(withLive, ".live").plist;
-    expect(plist).toContain("<string>calendar:live</string>");
-    expect(plist).toContain("<string>/srv/secrets/import-sources.json</string>");
+    expect(launch(plist).argv.join(" ")).toContain(
+      "node --import tsx scripts/calendar-live.mts --sources /srv/secrets/import-sources.json",
+    );
     expect(plist).toContain("<string>/srv/secrets/write-allowlist.json</string>");
     expect(plist).toContain("<string>/srv/secrets/gog-env</string>");
     expect(plist).toContain("<key>KeepAlive</key><true/>");
     expect(plist).not.toContain("StartInterval");
     expect(plist).not.toContain("--poll-seconds");
+  });
+
+  // A job started through `pnpm run` waits on pnpm's user-wide lock (node-script.ts).
+  it("starts the live sync and its watcher with node, never through pnpm", () => {
+    for (const suffix of [".live", ".live-watch"]) {
+      const { argv } = launch(job(withLive, suffix).plist);
+      expect(argv).toContain("node");
+      expect(argv).not.toContain("pnpm");
+    }
   });
 
   it("passes the poll interval only when one is given", () => {
@@ -200,7 +235,13 @@ describe("live sync watch job", () => {
 
   it("is added with the live job and runs on an interval, not kept alive", () => {
     const watch = job(live, ".live-watch");
-    expect(watch.plist).toContain("<string>live:watch</string>");
+    expect(launch(watch.plist).argv).toEqual([
+      "/usr/bin/env",
+      "node",
+      "--import",
+      "tsx",
+      "scripts/live-watch.mts",
+    ]);
     expect(watch.plist).toContain("<key>StartInterval</key><integer>300</integer>");
     expect(watch.plist).not.toContain("<key>KeepAlive</key>");
   });
@@ -209,6 +250,25 @@ describe("live sync watch job", () => {
     expect(buildJobs(base).some((j) => j.label.endsWith(".live-watch"))).toBe(false);
     const withCmd = job({ ...live, alertCommand: "/srv/alert.sh" }, ".live-watch");
     expect(withCmd.plist).toContain("<key>LIVE_ALERT_COMMAND</key><string>/srv/alert.sh</string>");
+  });
+
+  it("starts the watcher's script as launchd would: its argv, env and directory only", () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "bcs-watch-"));
+    const here: HostConfig = {
+      ...live,
+      repoDir: process.cwd(),
+      binDirs: [dirname(process.execPath)],
+      alertCommand: "/usr/bin/true",
+    };
+    const { argv, env, cwd } = launch(job(here, ".live-watch").plist);
+    const [program = "", ...rest] = argv;
+    const run = spawnSync(program, [...rest, "--state-dir", stateDir], {
+      cwd,
+      env,
+      encoding: "utf8",
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toMatch(/ live:watch problems=\d+ alerts=\d+\n$/);
   });
 
   it("rejects a relative alert command and a too-short interval", () => {

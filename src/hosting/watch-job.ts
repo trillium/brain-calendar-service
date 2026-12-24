@@ -2,6 +2,7 @@
 // separate from the live job so that a dead or hung sync is still noticed.
 
 import { isAbsolute, join } from "node:path";
+import { nodeScript } from "./node-script.js";
 import { renderPlist } from "./plist.js";
 
 interface WatchConfig {
@@ -20,7 +21,7 @@ export const watchJob = (c: WatchConfig, binPath: string) => {
     fileName: `${label}.plist`,
     plist: renderPlist({
       label,
-      args: ["/usr/bin/env", "pnpm", "run", "--silent", "live:watch"],
+      args: ["/usr/bin/env", ...nodeScript("scripts/live-watch.mts")],
       env: {
         PATH: binPath,
         ...(c.alertCommand === undefined ? {} : { LIVE_ALERT_COMMAND: c.alertCommand }),

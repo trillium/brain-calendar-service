@@ -5,7 +5,7 @@
 // step documented in docs/hosting.md.
 //
 // argv[0] is /usr/bin/env or bash, never a bare program name: launchd resolves a
-// bare name against its own PATH, not the job's, so `pnpm` would not be found.
+// bare name against its own PATH, not the job's, so `node` or `pnpm` would not be found.
 // env and bash both read the job's PATH, which is built from HostConfig.binDirs.
 //
 // Four kinds of job:
@@ -23,6 +23,7 @@
 // effectively public to that machine.
 
 import { isAbsolute, join } from "node:path";
+import { nodeScript } from "./node-script.js";
 import { renderPlist } from "./plist.js";
 import { validateWatch, watchJob } from "./watch-job.js";
 
@@ -217,7 +218,7 @@ const liveFlags = (c: HostConfig): string[] => [
 
 const liveJob = (c: HostConfig, sourcesFile: string): Job => {
   const label = `${c.labelPrefix}.live`;
-  const live = ["pnpm", "run", "--silent", "calendar:live", "--sources", sourcesFile];
+  const live = nodeScript("scripts/calendar-live.mts", "--sources", sourcesFile);
   return {
     label,
     fileName: `${label}.plist`,
